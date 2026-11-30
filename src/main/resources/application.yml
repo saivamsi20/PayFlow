@@ -1,0 +1,92 @@
+spring:
+  application:
+    name: payflow
+  threads:
+    virtual:
+      enabled: true
+  datasource:
+    url: ${PAYFLOW_DB_URL:jdbc:postgresql://localhost:5432/payflow}
+    username: ${PAYFLOW_DB_USER:payflow_app}
+    password: ${PAYFLOW_DB_PASSWORD:payflow}
+  jpa:
+    hibernate:
+      ddl-auto: validate        # Flyway owns the schema (PRD 7.1)
+    open-in-view: false
+    properties:
+      hibernate:
+        jdbc:
+          time_zone: UTC
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+  data:
+    redis:
+      host: ${PAYFLOW_REDIS_HOST:localhost}
+      port: ${PAYFLOW_REDIS_PORT:6379}
+  kafka:
+    bootstrap-servers: ${PAYFLOW_KAFKA_BOOTSTRAP:localhost:9092}
+    consumer:
+      group-id: payflow
+      auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      properties:
+        enable.auto.commit: false
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      acks: all
+    listener:
+      ack-mode: MANUAL
+      type: single
+  batch:
+    job:
+      enabled: false            # launched by scheduler / JobLauncher (FR-6.1)
+    jdbc:
+      initialize-schema: always # BATCH_* metadata on PostgreSQL
+  jackson:
+    serialization:
+      write-dates-as-timestamps: false
+
+server:
+  port: ${PAYFLOW_PORT:8080}
+
+payflow:
+  platform-min-fee-bps: 100     # platform.min-fee-bps (FR-3.3 rule 2)
+  chaos:
+    enabled: ${payflow.chaos.enabled:false}   # false in production (FR-7.8)
+  bootstrap:
+    platform-org-name: PayFlow Platform
+    admin-email: ${PAYFLOW_BOOTSTRAP_ADMIN_EMAIL:admin@payflow.test}
+    admin-password: ${PAYFLOW_BOOTSTRAP_ADMIN_PASSWORD:bootstrap-admin-password}
+  jwt:
+    kid: payflow-1
+    private-key: ${PAYFLOW_JWT_PRIVATE_KEY:}
+    public-key: ${PAYFLOW_JWT_PUBLIC_KEY:}
+  crypto:
+    encryption-key: ${PAYFLOW_ENCRYPTION_KEY:}
+  idempotency:
+    completed-ttl: 24h          # FR-4.2
+    in-progress-ttl: 30s
+  webhooks:
+    attempt-timeout-ms: 5000    # FR-5.5
+    retry-waits-seconds: [60, 300, 1800, 7200]    # 1m 5m 30m 2h (FR-5.7)
+    chaos-retry-waits-seconds: [1, 5, 30, 120]    # divided by 60 (FR-7.7)
+  reconciliation:
+    cron: "0 0 2 * * *"         # FR-6.1
+    zone: Asia/Kolkata
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  health:
+    redis:
+      enabled: true
+
+logging:
+  pattern:
+    console: "{\"time\":\"%d{ISO8601}\",\"level\":\"%p\",\"logger\":\"%logger{36}\",\"correlationId\":\"%X{correlationId}\",\"organizationId\":\"%X{organizationId}\",\"paymentIntentId\":\"%X{paymentIntentId}\",\"msg\":\"%replace(%m){'\"':'\\\\\"'}\"}%n"
+  level:
+    com.payflow: INFO
