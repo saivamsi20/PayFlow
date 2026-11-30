@@ -1,0 +1,67 @@
+package com.payflow.integration;
+
+import com.payflow.reconciliation.ReconciliationScheduler;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.jdbc.core.JdbcTemplate;
+
+import java.util.Map;
+import java.util.UUID;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * FR-6: a clean run finds nothing; an injected cached_balance mismatch is
+ * flagged as BALANCE_MISMATCH with COMPLETED_WITH_ANOMALIES (K8).
+ */
+class ReconciliationIT extends IntegrationTestBase {
+
+    @Autowired ReconciliationScheduler scheduler;
+    @Autowired JdbcTemplate jdbc;
+
+    @Test
+    void cleanRunCompletesWithZeroFindings() throws Exception {
+        var execution = scheduler.launch();
+        Long anomalies = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM reconciliation_findings WHERE run_id = ?",
+                Long.class, execution.getId());
+        assertThat(anomalies).isZero();
+    }
+
+    @Test
+    void injectedMismatchIsFlaggedAsBalanceMismatch() throws Exception {
+        var org = jdbc.queryForObject(
+                "INSERT INTO organizations (name) VALUES (?) RETURNING id",
+                (rs, i) -> UUID.fromString(rs.getString(1)), "RecIT-" + UUID.randomUUID());
+        UUID wallet = jdbc.queryForObject(
+                "INSERT INTO wallets (organization_id, type, currency, cached_balance) "
+                        + "VALUES (?, 'ESCROW', 'INR', 5000) RETURNING id",
+                (rs, i) -> UUID.fromString(rs.getString(1)), org);
+        // legitimate ledger sum of 4000 vs cached 5000 -> mismatch of 1000
+        UUID txn = UUID.randomUUID();
+        jdbc.update("INSERT INTO ledger_entries (transaction_id, organization_id, direction, "
+                        + "amount, currency, wallet_id) VALUES (?, ?, 'CREDIT', 4000, 'INR', ?)",
+                txn, org, wallet);
+
+        var execution = scheduler.launch();
+
+        Map<String, Object> finding = jdbc.queryForMap(
+                "SELECT finding_type, expected, actual, delta FROM reconciliation_findings "
+                        + "WHERE run_id = ? AND wallet_id = ?", execution.getId(), wallet);
+        assertThat(finding.get("finding_type")).isEqualTo("BALANCE_MISMATCH");
+        assertThat(((Number) finding.get("expected")).longValue()).isEqualTo(4000);
+        assertThat(((Number) finding.get("actual")).longValue()).isEqualTo(5000);
+        assertThat(((Number) finding.get("delta")).longValue()).isEqualTo(1000);
+
+        // run status surfaces COMPLETED_WITH_ANOMALIES (FR-6.4/6.6)
+        String exitCode = jdbc.queryForObject(
+                "SELECT exit_code FROM batch_job_execution WHERE job_execution_id = ?",
+                String.class, execution.getId());
+        assertThat(exitCode).isEqualTo("COMPLETED_WITH_ANOMALIES");
+
+        // no self-healing: the job never edits wallets or ledger rows (FR-6.3)
+        Long balance = jdbc.queryForObject(
+                "SELECT cached_balance FROM wallets WHERE id = ?", Long.class, wallet);
+        assertThat(balance).isEqualTo(5000);
+    }
+}
