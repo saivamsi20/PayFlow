@@ -86,7 +86,7 @@ com.payflow
 - JaCoCo gates K9 (>= 85% on `ledger`, `payment`, `idempotency`, `outbox`).
 
 ## Environment variables
-
+ 
 | Variable | Purpose |
 |---|---|
 | `PAYFLOW_BOOTSTRAP_ADMIN_EMAIL` / `_PASSWORD` | platform seeding (FR-1.2) |
