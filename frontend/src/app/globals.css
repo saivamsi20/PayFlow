@@ -1,0 +1,131 @@
+@import "tailwindcss";
+
+/*
+ * PayFlow Emerald design tokens — FRONTEND_PLAN §2.1.
+ * Palette measured from the AI-CFO reference (near-black canvas, emerald
+ * accent, bottom gradient wash). Values mirrored in src/lib/tokens.ts.
+ */
+:root {
+  --pf-canvas: #0a0b0a;
+  --pf-surface: #141613;
+  --pf-card: #1a1d18;
+  --pf-card-hover: #20241e;
+  --pf-hairline: rgba(255, 255, 255, 0.07);
+  --pf-text: #f5f7f2;
+  --pf-text-2: #9ba39a;
+  --pf-text-3: #6b7370;
+  --pf-green: #3ee163;
+  --pf-glow: rgba(62, 225, 99, 0.16);
+  --pf-deep: #1f5229;
+  --pf-warning: #f5d90a;
+  --pf-danger: #e5484d;
+  --pf-violet: #c084fc;
+  --pf-chart-dim: #262a24;
+}
+
+@theme inline {
+  --color-canvas: var(--pf-canvas);
+  --color-surface: var(--pf-surface);
+  --color-card: var(--pf-card);
+  --color-card-hover: var(--pf-card-hover);
+  --color-hairline: var(--pf-hairline);
+  --color-ink: var(--pf-text);
+  --color-ink2: var(--pf-text-2);
+  --color-ink3: var(--pf-text-3);
+  --color-green: var(--pf-green);
+  --color-glow: var(--pf-glow);
+  --color-deep: var(--pf-deep);
+  --color-warning: var(--pf-warning);
+  --color-danger: var(--pf-danger);
+  --color-violet: var(--pf-violet);
+  --color-chartdim: var(--pf-chart-dim);
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-jbmono), ui-monospace, monospace;
+}
+
+html,
+body {
+  background: var(--pf-canvas);
+  color: var(--pf-text);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The reference's signature: green gradient wash rising from the bottom edge. */
+.pf-wash::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background: radial-gradient(
+    120% 60% at 50% 100%,
+    #1f5229 0%,
+    rgba(31, 82, 41, 0.35) 35%,
+    transparent 68%
+  );
+}
+
+::selection {
+  background: rgba(62, 225, 99, 0.25);
+}
+
+*:focus-visible {
+  outline: 2px solid var(--pf-green);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+@keyframes pf-shimmer {
+  0% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 0.9;
+  }
+  100% {
+    opacity: 0.45;
+  }
+}
+.pf-skeleton {
+  background: var(--pf-card);
+  border: 1px solid var(--pf-hairline);
+  border-radius: 10px;
+  animation: pf-shimmer 1.6s ease-in-out infinite;
+}
+
+@keyframes pf-rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.pf-rise {
+  animation: pf-rise 0.22s ease-out both;
+}
+
+/* Scrollbars */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-thumb {
+  background: #262a24;
+  border-radius: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
