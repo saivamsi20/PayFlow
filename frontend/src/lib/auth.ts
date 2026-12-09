@@ -10,7 +10,8 @@
  */
 import { useEffect } from "react";
 import { create } from "zustand";
-import type { JwtClaims, TokenResponse } from "./types";
+import type { JwtClaims, TokenResponse, Role, ResetOtpVerified, ProblemBody } from "./types";
+import { ApiError } from "./problems";
 
 const REFRESH_KEY = "pf.refresh";
 const STORE: Storage | null =
@@ -70,7 +71,7 @@ interface AuthState {
   expiresAt: number | null;
   userId: string | null;
   orgId: string | null;
-  role: string | null;
+  role: Role | null;
   email: string | null;
   /** Set when the refresh family was revoked (REFRESH_TOKEN_REUSED). */
   revoked: boolean;
@@ -110,10 +111,10 @@ export const useAuth = create<AuthState>((set, get) => ({
       const err = new Error(
         (body.detail as string) ?? (body.title as string) ?? "Sign-in failed",
       );
-      (err as Error & { status?: number; code?: string }).status = res.status;
+      (err as Error & { status?: number; code?: string; retryAfter?: number }).status = res.status;
       (err as Error & { status?: number; code?: string }).code =
         (body.code as string) ?? "UNAUTHENTICATED";
-      (err as Error & { status?: number; code?: string }).retryAfter = Number.parseInt(
+      (err as Error & { status?: number; code?: string; retryAfter?: number }).retryAfter = Number.parseInt(
         res.headers.get("Retry-After") ?? "",
         10,
       );
@@ -226,4 +227,61 @@ export function useProactiveRefresh() {
     }, wait);
     return () => clearTimeout(t);
   }, [accessToken, expiresAt]);
+}
+
+/* ------------------------- password reset (FR-1.6) ------------------------ */
+
+/**
+ * Pre-auth fetch with problem+json → ApiError. The reset endpoints answer
+ * 202 regardless of account existence, so a wrong email still "succeeds".
+ */
+async function resetFetch(path: string, body: Record<string, unknown>): Promise<Response> {
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}${path}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  } catch {
+    throw new ApiError({ title: "Network error", detail: "Cannot reach PayFlow" }, 0);
+  }
+  if (!res.ok) {
+    let problem: ProblemBody = {};
+    try {
+      problem = (await res.json()) as ProblemBody;
+    } catch {
+      /* non-json */
+    }
+    throw new ApiError(problem, res.status, res.headers);
+  }
+  return res;
+}
+
+/** Step 1: mail the OTP + reset link. Always 202 — no user enumeration. */
+export async function requestPasswordReset(email: string): Promise<void> {
+  await resetFetch("/v1/auth/forgot-password", { email: email.trim().toLowerCase() });
+}
+
+/** Step 2: verify the 6-digit OTP; returns the usable reset token. */
+export async function verifyResetOtp(input: {
+  otp: string;
+  email?: string;
+  resetToken?: string;
+}): Promise<{ resetToken: string; expiresIn: number }> {
+  const res = await resetFetch("/v1/auth/verify-reset-otp", {
+    otp: input.otp,
+    ...(input.email ? { email: input.email.trim().toLowerCase() } : {}),
+    ...(input.resetToken ? { reset_token: input.resetToken } : {}),
+  });
+  const body = (await res.json()) as ResetOtpVerified;
+  return { resetToken: body.reset_token, expiresIn: body.expires_in };
+}
+
+/** Step 3: set the new password; revokes every active session. */
+export async function resetPassword(resetToken: string, newPassword: string): Promise<void> {
+  await resetFetch("/v1/auth/reset-password", {
+    reset_token: resetToken,
+    new_password: newPassword,
+  });
 }
