@@ -33,3 +33,8 @@ export class ApiError extends Error {
 export function isApiError(e: unknown): e is ApiError {
   return e instanceof ApiError;
 }
+
+/** Convenience: returns the ApiError when the value is one, else null. */
+export function asApiError(e: unknown): ApiError | null {
+  return e instanceof ApiError ? e : null;
+}
