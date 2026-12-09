@@ -53,11 +53,23 @@ Kafka and `outbox_relay`. Prometheus metrics on `/actuator/prometheus`.
 9. `POST /v1/wallets/{id}/withdrawals` — locked, idempotent payout from
    AVAILABLE only.
 
-With `payflow.chaos.enabled=true` the dashboard toolbar can send duplicate
-creates with one shared key (exactly one PaymentIntent appears), delay
-responses past the client abort (`X-PayFlow-Chaos-Delay-Ms: 3000`), and flip
-an endpoint to FAIL_500 — retries then run on the divided schedule
-(1s/5s/30s/120s, full chain in ~156s) with SIMULATED_500 log rows.
+## Password reset (FR-1.6) — forgot-password walkthrough
+
+1. `/login` → **Forgot password?** → enter email → `POST /v1/auth/forgot-password`
+   answers `202 {"status":"accepted"}` whether or not the account exists
+   (no user enumeration).
+2. The mail carries TWO secrets: a 6-digit OTP (10 min) and a reset link
+   `/reset-password?token=…` (30 min). With `payflow.mail.mode=log` (default)
+   the full mail prints to the backend log under logger `payflow.mail.DEV`;
+   set `PAYFLOW_MAIL_MODE=smtp` for real delivery.
+3. `/reset-password?token=…` (or `/forgot-password` email path): enter the
+   OTP → `verify-reset-otp` returns the single-use reset token (email path
+   rotates it, so the plaintext token is never stored).
+4. Set the new password (min 12 chars) → `reset-password` claims the request
+   atomically, rewrites the BCrypt hash and **revokes every refresh token** —
+   all sessions are signed out.
+5. Guards: 5 wrong OTP attempts lock the request; max 3 reset mails per
+   user per hour; both secrets required; token stored only as SHA-256.
 
 ## Layout
 
@@ -65,7 +77,7 @@ an endpoint to FAIL_500 — retries then run on the divided schedule
 com.payflow
 ├── common         error catalog (7.6), RFC 7807 advice, correlation, chaos, JSON
 ├── security       JWT (RS256), API-key auth, RBAC, Bucket4j rate limiting
-├── tenancy        onboarding, sub-vendors, refresh rotation, API keys (FR-1)
+├── tenancy        onboarding, sub-vendors, refresh rotation, API keys, reset (FR-1)
 ├── ledger         LedgerPostingService, wallets, ledger viewer, withdrawals (FR-2)
 ├── payment        state machine, split rules + calculator, capture/settle/refund (FR-3)
 ├── idempotency    Redis records, fingerprint, wallet locks, optimistic retries (FR-4)
@@ -79,20 +91,27 @@ com.payflow
 - Schema: executed on PostgreSQL 16; **18/18 invariant checks** (zero-sum at
   commit, immutability incl. TRUNCATE, non-negative balances, wallet
   uniqueness, rule-shape CHECKs, amount ranges, key format, FR-4.5 backstop).
-- Backend: `mvn test` — **37/37 unit tests green**, full compile clean.
-- Integration suite (`mvn verify`): Testcontainers PostgreSQL/Redis/Kafka
-  covering Stories 1-5, E4 concurrency, tenant isolation, reconciliation K8
-  and webhook timing — designed for CI (`/.github/workflows/ci.yml`).
+- Backend: `mvn test` — **93 tests green** including the 14-test
+  `PasswordResetServiceTest` (lockout, expiry, single use, no user
+  enumeration, session revocation); see `docs/BLOCKER_FIXES.md` and
+  `docs/REQUIREMENTS_COMPLETION.md`.
+- E2E smoke: forgot-password → verify OTP → reset → re-login all PASS against
+  a live stack (PostgreSQL 16 + Redis 7, `payflow.mail.mode=log`).
+- Observability (PRD 7.5): provisioned Grafana dashboard, Prometheus scrape
+  and alert rules in `ops/`, wired into docker-compose.
 - JaCoCo gates K9 (>= 85% on `ledger`, `payment`, `idempotency`, `outbox`).
 
 ## Environment variables
- 
+
 | Variable | Purpose |
 |---|---|
-| `PAYFLOW_BOOTSTRAP_ADMIN_EMAIL` / `_PASSWORD` | platform seeding (FR-1.2) |
+| `PAYFLOW_BOOTSTRAP_ADMIN_EMAIL` / `_PASSWORD` | platform seeding (FR-1.2; default `admin@payflow.test` / `bootstrap-admin-password`) |
+| `PAYFLOW_MAIL_MODE` | `log` (default; reset mails to log) or `smtp` |
+| `PAYFLOW_SMTP_HOST` / `_PORT` / `_USERNAME` / `_PASSWORD` | SMTP credentials when mode=smtp |
+| `PAYFLOW_FRONTEND_URL` | base URL used in reset links |
 | `PAYFLOW_JWT_PRIVATE_KEY` / `PAYFLOW_JWT_PUBLIC_KEY` | RS256 signing keys (PEM); empty = ephemeral dev keys |
 | `PAYFLOW_ENCRYPTION_KEY` | Base64 32-byte AES-256-GCM key for webhook secrets |
 | `PAYFLOW_DB_URL` / `PAYFLOW_DB_USER` / `PAYFLOW_DB_PASSWORD` | PostgreSQL connection |
 | `PAYFLOW_REDIS_HOST` / `PAYFLOW_REDIS_PORT` | Redis connection |
 | `PAYFLOW_KAFKA_BOOTSTRAP` | Kafka brokers |
-| `payflow.chaos.enabled` | chaos switches (default false in production) |
+| `PAYFLOW_CHAOS_ENABLED` | binds to `payflow.chaos.enabled`; chaos switches (default false in production) |
