@@ -49,11 +49,14 @@ public class OnboardingService {
                                        UUID parentOrganizationId) {
         validate(name, ownerEmail, password);
         try {
-            Organization org = new Organization(name, parentOrganizationId);
+            Organization org = new Organization(name, parentOrganizationId,
+                    parentOrganizationId == null ? Organization.Kind.MERCHANT
+                            : Organization.Kind.SUB_VENDOR);
             organizations.save(org);
 
             users.save(new UserAccount(org.getId(), ownerEmail, encoder.encode(password),
                     Role.MERCHANT_ADMIN));
+            UserAccount owner = users.findByEmailIgnoreCase(ownerEmail).orElseThrow();
 
             for (String currency : DEFAULT_CURRENCIES) {
                 wallets.save(new Wallet(org.getId(), Wallet.WalletType.ESCROW, currency));
@@ -67,7 +70,8 @@ public class OnboardingService {
                         SplitRule.DestinationType.ESCROW, escrowWallet(org.getId(), currency), null,
                         SplitRule.RuleType.PERCENTAGE, DEFAULT_ESCROW_BPS, null, 2));
             }
-            return new CreatedOrganization(org.getId(), org.getName(), ownerEmail);
+            return new CreatedOrganization(org.getId(), org.getName(), owner.getId(),
+                    org.getKind(), org.getParentOrganizationId(), org.getCreatedAt());
         } catch (DataIntegrityViolationException e) {
             throw new ApiProblemException(ErrorCode.EMAIL_ALREADY_REGISTERED,
                     "Owner email is already registered");
@@ -93,6 +97,8 @@ public class OnboardingService {
         }
     }
 
-    public record CreatedOrganization(UUID organizationId, String name, String ownerEmail) {
+    public record CreatedOrganization(UUID organizationId, String name, UUID ownerUserId,
+                                      Organization.Kind kind, UUID parentOrganizationId,
+                                      java.time.Instant createdAt) {
     }
 }
