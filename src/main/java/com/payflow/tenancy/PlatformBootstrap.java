@@ -42,7 +42,8 @@ public class PlatformBootstrap implements ApplicationRunner {
         if (users.existsByRole(Role.PLATFORM_ADMIN)) {
             return; // already seeded
         }
-        Organization platform = new Organization(properties.platformOrgName(), null);
+        Organization platform = new Organization(properties.platformOrgName(), null,
+                Organization.Kind.PLATFORM);
         organizations.save(platform);
         wallets.save(new Wallet(platform.getId(), Wallet.WalletType.PLATFORM_FEE, "INR"));
         wallets.save(new Wallet(platform.getId(), Wallet.WalletType.PLATFORM_FEE, "USD"));
