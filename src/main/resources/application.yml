@@ -47,6 +47,7 @@ spring:
   jackson:
     serialization:
       write-dates-as-timestamps: false
+    property-naming-strategy: SNAKE_CASE   # the OpenAPI wire contract (PRD 7.6 / LLD A.5)
 
 server:
   port: ${PAYFLOW_PORT:8080}
@@ -54,11 +55,19 @@ server:
 payflow:
   platform-min-fee-bps: 100     # platform.min-fee-bps (FR-3.3 rule 2)
   chaos:
-    enabled: ${payflow.chaos.enabled:false}   # false in production (FR-7.8)
+    enabled: ${PAYFLOW_CHAOS_ENABLED:false}   # false in production (FR-7.8)
   bootstrap:
     platform-org-name: PayFlow Platform
     admin-email: ${PAYFLOW_BOOTSTRAP_ADMIN_EMAIL:admin@payflow.test}
     admin-password: ${PAYFLOW_BOOTSTRAP_ADMIN_PASSWORD:bootstrap-admin-password}
+  mail:
+    mode: ${PAYFLOW_MAIL_MODE:log}          # log = print mails to the log (local/CI), smtp = real SMTP
+    from: ${PAYFLOW_MAIL_FROM:no-reply@payflow.test}
+    frontend-base-url: ${PAYFLOW_FRONTEND_URL:http://localhost:3000}
+    smtp-host: ${PAYFLOW_SMTP_HOST:}
+    smtp-port: ${PAYFLOW_SMTP_PORT:587}
+    smtp-username: ${PAYFLOW_SMTP_USERNAME:}
+    smtp-password: ${PAYFLOW_SMTP_PASSWORD:}
   jwt:
     kid: payflow-1
     private-key: ${PAYFLOW_JWT_PRIVATE_KEY:}

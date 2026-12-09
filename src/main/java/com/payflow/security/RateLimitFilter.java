@@ -6,7 +6,6 @@ import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
-import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
@@ -25,9 +24,12 @@ import java.util.concurrent.ConcurrentHashMap;
 @Component
 public class RateLimitFilter extends OncePerRequestFilter {
 
-    private static final String AUTH_REGEX = "^/v1/auth/(login|refresh)$";
+    private static final String AUTH_REGEX =
+            "^/v1/auth/(login|refresh|logout|forgot-password|verify-reset-otp|reset-password)$";
     private static final String MUTATING_REGEX =
-            "^/v1/(payment-intents(/[0-9a-fA-F\\-]+)?|wallets/[0-9a-fA-F\\-]+/withdrawals)$";
+            "^/v1/(payment-intents(/[0-9a-fA-F\\-]+)?"
+                    + "(/authorize|/capture|/settle|/refund)?"
+                    + "|wallets/[0-9a-fA-F\\-]+/withdrawals)$";
 
     private final RedisBucketProvider buckets;
     private final Map<String, InMemoryShim> inMemory = new ConcurrentHashMap<>();
@@ -58,30 +60,34 @@ public class RateLimitFilter extends OncePerRequestFilter {
             case REDIS_DOWN -> {
                 if ("mutating".equals(bucketKind)) {
                     throw new ApiProblemException(ErrorCode.DEPENDENCY_UNAVAILABLE,
-                            "Redis unavailable; financial mutations fail closed");
+                            "Redis unavailable; financial mutations fail closed",
+                            Map.of(com.payflow.common.error.ProblemDetails.RETRY_AFTER, "5"));
                 }
                 InMemoryShim shim = inMemory.computeIfAbsent(bucketKind + ":" + key,
                         k -> InMemoryShim.of(bucketKind));
                 if (!shim.tryConsume()) {
-                    throw new ApiProblemException(ErrorCode.RATE_LIMITED, "Bucket exhausted");
+                    throw exhausted(response, bucketKind);
                 }
                 chain.doFilter(request, response);
             }
-            case EXHAUSTED -> {
-                response.setStatus(HttpStatus.TOO_MANY_REQUESTS.value());
-                response.setHeader("Retry-After", "1");
-                response.setHeader("X-RateLimit-Limit", limitOf(bucketKind));
-                response.setHeader("X-RateLimit-Remaining", "0");
-                response.setContentType("application/problem+json");
-                response.getWriter().write("{\"title\":\"Bucket exhausted\",\"status\":429,"
-                        + "\"code\":\"RATE_LIMITED\"}");
-            }
+            case EXHAUSTED -> throw exhausted(response, bucketKind);
             case ALLOWED -> {
                 response.setHeader("X-RateLimit-Limit", limitOf(bucketKind));
                 response.setHeader("X-RateLimit-Remaining", String.valueOf(result.remaining()));
                 chain.doFilter(request, response);
             }
         }
+    }
+
+    /**
+     * 429 as RFC 7807 through ApiProblemFilter; the X-RateLimit headers are
+     * set before the exception so they ride on the problem response.
+     */
+    private static ApiProblemException exhausted(HttpServletResponse response, String bucketKind) {
+        response.setHeader("X-RateLimit-Limit", limitOf(bucketKind));
+        response.setHeader("X-RateLimit-Remaining", "0");
+        return new ApiProblemException(ErrorCode.RATE_LIMITED, "Bucket exhausted",
+                Map.of(com.payflow.common.error.ProblemDetails.RETRY_AFTER, "1"));
     }
 
     private static String limitOf(String bucketKind) {
