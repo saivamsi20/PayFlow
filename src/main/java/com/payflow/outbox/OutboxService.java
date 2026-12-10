@@ -44,14 +44,15 @@ public class OutboxService {
     }
 
     public String eventIdOf(OutboxEvent event) {
-        // extract the evt_ id from the payload for delivery logging
-        String p = event.getPayload();
-        int key = p.indexOf("\"id\":\"");
-        if (key < 0) {
+        // extract the evt_ id from the payload for delivery logging. jsonb
+        // normalises whitespace on the way back from PostgreSQL, so parse
+        // the JSON instead of searching for a literal "id":" fragment.
+        try {
+            String id = com.payflow.common.json.Json.mapper().readTree(event.getPayload())
+                    .path("id").asText(null);
+            return id != null ? id : event.getId().toString();
+        } catch (Exception e) {
             return event.getId().toString();
         }
-        int start = key + 6;
-        int end = p.indexOf('"', start);
-        return p.substring(start, end);
     }
 }

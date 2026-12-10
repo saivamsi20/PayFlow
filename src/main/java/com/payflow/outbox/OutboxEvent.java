@@ -1,11 +1,13 @@
 package com.payflow.outbox;
 
+import com.payflow.common.json.PostgresJsonbJdbcType;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import org.hibernate.annotations.JdbcType;
 
 import java.time.Instant;
 import java.util.UUID;
@@ -29,14 +31,16 @@ public class OutboxEvent {
     @Column(name = "event_type", nullable = false, length = 32)
     private String eventType;
 
+    /** JSONB column bound through PostgresJsonbJdbcType (the default varchar binding is rejected). */
+    @JdbcType(PostgresJsonbJdbcType.class)
     @Column(nullable = false, columnDefinition = "jsonb")
     private String payload;
 
-    @Column(name = "correlation_id")
+    @Column(name = "correlation_id", length = 64)
     private String correlationId;
 
     @Enumerated(EnumType.STRING)
-    @Column(nullable = false)
+    @Column(nullable = false, length = 10)
     private Status status;
 
     @Column(name = "created_at", nullable = false)
@@ -84,6 +88,10 @@ public class OutboxEvent {
 
     public Instant getCreatedAt() {
         return createdAt;
+    }
+
+    public Instant getPublishedAt() {
+        return publishedAt;
     }
 
     public void markPublished() {

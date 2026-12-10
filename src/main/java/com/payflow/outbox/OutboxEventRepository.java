@@ -29,5 +29,8 @@ public interface OutboxEventRepository extends JpaRepository<OutboxEvent, UUID> 
 
     List<OutboxEvent> findByAggregateIdOrderByCreatedAtAsc(UUID aggregateId);
 
+    /** History for a page of intents in one query. */
+    List<OutboxEvent> findByAggregateIdInOrderByCreatedAtAscIdAsc(java.util.Collection<UUID> aggregateIds);
+
     long countByStatus(OutboxEvent.Status status);
 }
