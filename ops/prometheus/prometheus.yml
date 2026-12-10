@@ -1,0 +1,13 @@
+# PayFlow Prometheus scrape + alert rules (PRD 7.5).
+# Mount with: docker run -v $(pwd)/ops/prometheus:/etc/prometheus prom/prometheus
+global:
+  scrape_interval: 15s
+
+scrape_configs:
+  - job_name: payflow
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ["payflow:8080"]
+
+rule_files:
+  - /etc/prometheus/alerts.yml

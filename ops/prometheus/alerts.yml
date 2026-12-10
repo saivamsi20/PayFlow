@@ -1,0 +1,28 @@
+# PRD 7.5 alert rules: ledger imbalance, outbox lag, webhook DLQ, reconciliation anomalies.
+groups:
+  - name: payflow
+    rules:
+      - alert: PayflowLedgerImbalance
+        expr: payflow_ledger_imbalance_total > 0
+        for: 1m
+        labels: {severity: critical}
+        annotations:
+          summary: Ledger imbalance detected (must always stay 0)
+      - alert: PayflowOutboxLag
+        expr: payflow_outbox_oldest_pending_age_seconds > 60
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: Oldest outbox row pending for more than 60 s (broker down?)
+      - alert: PayflowWebhookDlq
+        expr: increase(payflow_webhook_dlq_total]) > 0
+        for: 1m
+        labels: {severity: warning}
+        annotations:
+          summary: Webhook deliveries reached the DLQ in the last 5 minutes
+      - alert: PayflowReconciliationAnomalies
+        expr: payflow_reconciliation_anomalies > 0
+        for: 5m
+        labels: {severity: critical}
+        annotations:
+          summary: Nightly reconciliation reported anomalies

@@ -1,0 +1,72 @@
+{
+  "title": "PayFlow service dashboard (PRD 7.5)",
+  "uid": "payflow-overview",
+  "schemaVersion": 39,
+  "refresh": "30s",
+  "panels": [
+    {
+      "id": 1,
+      "title": "API latency (p50 / p95 / p99)",
+      "type": "timeseries",
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 0},
+      "targets": [
+        {"expr": "histogram_quantile(0.50, sum(rate(http_server_requests_seconds_bucket])) by (le))", "legendFormat": "p50"},
+        {"expr": "histogram_quantile(0.95, sum(rate(http_server_requests_seconds_bucket])) by (le))", "legendFormat": "p95"},
+        {"expr": "histogram_quantile(0.99, sum(rate(http_server_requests_seconds_bucket])) by (le))", "legendFormat": "p99"}
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Ledger postings and imbalance",
+      "type": "timeseries",
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 0},
+      "targets": [
+        {"expr": "sum(rate(payflow_ledger_postings_total]))", "legendFormat": "postings/s"},
+        {"expr": "payflow_ledger_imbalance_total", "legendFormat": "imbalance"}
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Idempotency replays and conflicts",
+      "type": "timeseries",
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 8},
+      "targets": [
+        {"expr": "sum(rate(payflow_idempotency_replays_total]))", "legendFormat": "replays/s"},
+        {"expr": "sum(rate(payflow_idempotency_conflicts_total]))", "legendFormat": "conflicts/s"}
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Outbox lag (pending rows and oldest age)",
+      "type": "timeseries",
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 8},
+      "targets": [
+        {"expr": "payflow_outbox_pending", "legendFormat": "pending"},
+        {"expr": "payflow_outbox_oldest_pending_age_seconds", "legendFormat": "oldest age s"}
+      ]
+    },
+    {
+      "id": 5,
+      "title": "Webhook outcomes and DLQ",
+      "type": "timeseries",
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 16},
+      "targets": [
+        {"expr": "sum(rate(payflow_webhook_deliveries_total])) by (status)", "legendFormat": "{{status}}"},
+        {"expr": "payflow_webhook_dlq_total", "legendFormat": "dlq total"}
+      ]
+    },
+    {
+      "id": 6,
+      "title": "Reconciliation anomalies",
+      "type": "stat",
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 16},
+      "targets": [
+        {"expr": "payflow_reconciliation_anomalies", "legendFormat": "anomalies"}
+      ],
+      "fieldConfig": {"defaults": {"thresholds": {"mode": "absolute", "steps": [
+        {"color": "green", "value": null},
+        {"color": "red", "value": 1}
+      ]}}}
+    }
+  ]
+}
