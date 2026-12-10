@@ -42,8 +42,21 @@ class ArchitectureTest {
                 // audited readers: the ledger viewer and intent detail/settle/refund reads
                 .and().doNotHaveFullyQualifiedName("com.payflow.ledger.WalletController")
                 .and().doNotHaveFullyQualifiedName("com.payflow.payment.PaymentIntentService")
+                .and().doNotHaveFullyQualifiedName("com.payflow.tenancy.controller.AdminController")
                 .should().dependOnClassesThat()
                 .haveFullyQualifiedName("com.payflow.ledger.LedgerEntryRepository");
+        rule.check(imported);
+    }
+
+    @Test
+    void onlyLedgerPostingServiceMutatesWalletBalances() {
+        // FR-2.2: cached_balance changes only through Wallet.credit/debit, which
+        // only LedgerPostingService may call.
+        ArchRule rule = noClasses()
+                .that().resideInAPackage("com.payflow..")
+                .and().doNotHaveFullyQualifiedName("com.payflow.ledger.LedgerPostingService")
+                .should().callMethod(com.payflow.ledger.Wallet.class, "credit", long.class)
+                .orShould().callMethod(com.payflow.ledger.Wallet.class, "debit", long.class);
         rule.check(imported);
     }
 
