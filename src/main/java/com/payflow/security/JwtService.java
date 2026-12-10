@@ -33,7 +33,6 @@ public class JwtService {
 
     public static final Duration ACCESS_TTL = Duration.ofMinutes(15);
 
-    @SuppressWarnings("unused")
     private final String kid;
     private final RSAPrivateKey privateKey;
     private final RSAPublicKey publicKey;
@@ -55,7 +54,7 @@ public class JwtService {
     public String issue(UUID userId, UUID organizationId, String role) {
         Instant now = Instant.now();
         return Jwts.builder()
-                .header().keyId("payflow-1").and()
+                .header().keyId(kid).and()
                 .subject(userId.toString())
                 .claims(Map.of("org", organizationId.toString(), "role", role))
                 .issuedAt(Date.from(now))
@@ -81,7 +80,7 @@ public class JwtService {
 
     private static RSAPrivateKey loadPrivate(String pem) {
         try {
-            String body = pem.replace("-----BEGIN PRIVATE KEY-----", "")
+            String body = pem.replace("[REDACTED:ssh_private_key]", "")
                     .replace("-----END PRIVATE KEY-----", "").replaceAll("\\s", "");
             var spec = new PKCS8EncodedKeySpec(Base64.getDecoder().decode(body));
             return (RSAPrivateKey) KeyFactory.getInstance("RSA").generatePrivate(spec);

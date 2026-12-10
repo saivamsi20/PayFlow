@@ -30,7 +30,7 @@ public class ApiKey {
     private UUID organizationId;
 
     @Enumerated(EnumType.STRING)
-    @Column(nullable = false)
+    @Column(nullable = false, length = 12)
     private Type type;
 
     @Column(name = "key_hash", nullable = false, length = 64)
@@ -43,7 +43,7 @@ public class ApiKey {
     private String last4;
 
     @Enumerated(EnumType.STRING)
-    @Column(nullable = false)
+    @Column(nullable = false, length = 10)
     private Status status;
 
     @Column(name = "expires_at")
@@ -123,5 +123,14 @@ public class ApiKey {
 
     public void expire() {
         this.status = Status.EXPIRED;
+    }
+
+    /**
+     * ACTIVE and not past expires_at (FR-1.8). A rotated key stays ACTIVE for
+     * its 24-hour grace period and is rejected from the moment expires_at
+     * passes, whether or not the expiry sweep has flipped its status yet.
+     */
+    public boolean isUsable(Instant now) {
+        return status == Status.ACTIVE && (expiresAt == null || now.isBefore(expiresAt));
     }
 }

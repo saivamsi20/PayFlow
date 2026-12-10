@@ -33,7 +33,7 @@ public class RefreshToken {
     private String tokenHash;
 
     @Enumerated(EnumType.STRING)
-    @Column(nullable = false)
+    @Column(nullable = false, length = 10)
     private Status status;
 
     @Column(name = "expires_at", nullable = false)

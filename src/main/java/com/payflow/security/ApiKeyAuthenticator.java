@@ -12,10 +12,12 @@ import java.util.UUID;
 
 /**
  * Resolves a presented API key into an ApiKeyAuthentication. Redis caches
- * key -> organization/type for 60 s; revocation evicts synchronously
- * (FR-1.9). last_used_at updates asynchronously at most once per minute.
- * The Redis auth cache is best effort: on any Redis problem the DB lookup
- * stays authoritative and authentication still works.
+ * key -> organization/type/expires_at for 60 s; revocation evicts synchronously
+ * (FR-1.9). A cached record is rejected as soon as expires_at passes, so a
+ * rotated key never outlives its 24 h grace period (FR-1.8). last_used_at
+ * updates asynchronously at most once per minute. The Redis auth cache is
+ * best effort: on any Redis problem the DB lookup stays authoritative and
+ * authentication still works.
  */
 @Component
 public class ApiKeyAuthenticator {
@@ -34,13 +36,24 @@ public class ApiKeyAuthenticator {
 
     public ApiKeyAuthentication authenticate(String presentedKey) {
         String hash = AuthHeaders.sha256Hex(presentedKey);
-        ApiKeyRecord record = cachedRecord(hash)
-                .or(() -> lookup.byHash(hash).map(r -> {
-                    cacheRecord(hash, r);
-                    return r;
-                }))
-                .orElseThrow(() -> new ApiProblemException(ErrorCode.UNAUTHENTICATED,
-                        "Unknown or revoked API key"));
+        Instant now = Instant.now();
+        ApiProblemException rejected = new ApiProblemException(ErrorCode.UNAUTHENTICATED,
+                "Unknown, revoked, or expired API key");
+
+        Optional<ApiKeyRecord> cached = cachedRecord(hash);
+        if (cached.isPresent()) {
+            if (!cached.get().usable(now)) {
+                evict(hash);                      // grace period ended since caching
+                throw rejected;
+            }
+            return authentication(cached.get());
+        }
+        ApiKeyRecord record = lookup.byHash(hash).orElseThrow(() -> rejected);
+        cacheRecord(hash, record);
+        return authentication(record);
+    }
+
+    private ApiKeyAuthentication authentication(ApiKeyRecord record) {
         touchLastUsed(record.id());
         return new ApiKeyAuthentication(record.id(), record.organizationId(), record.secret());
     }
@@ -62,6 +75,14 @@ public class ApiKeyAuthenticator {
         }
     }
 
+    private void evict(String hash) {
+        try {
+            redis.delete(CACHE_PREFIX + hash);
+        } catch (RuntimeException ignored) {
+            // the entry expires with its TTL anyway
+        }
+    }
+
     private void touchLastUsed(UUID keyId) {
         try {
             Boolean first = redis.opsForValue()
@@ -74,17 +95,28 @@ public class ApiKeyAuthenticator {
         }
     }
 
-    /** Row projection of api_keys used by the authenticator. */
-    public record ApiKeyRecord(UUID id, UUID organizationId, boolean secret, boolean active) {
+    /**
+     * Row projection of api_keys used by the authenticator. Only usable keys
+     * (ACTIVE, inside expires_at) are ever cached, so the record only needs
+     * the expiry to re-check the grace period on every cache hit.
+     */
+    public record ApiKeyRecord(UUID id, UUID organizationId, boolean secret, Instant expiresAt) {
+
+        /** FR-1.8: null expires_at means the key never rotates out. */
+        public boolean usable(Instant now) {
+            return expiresAt == null || now.isBefore(expiresAt);
+        }
 
         String encode() {
-            return id + "|" + organizationId + "|" + secret + "|" + active;
+            return id + "|" + organizationId + "|" + secret + "|"
+                    + (expiresAt == null ? 0 : expiresAt.toEpochMilli());
         }
 
         static ApiKeyRecord decode(String value) {
             String[] parts = value.split("\\|");
+            long expiresAt = Long.parseLong(parts[3]);
             return new ApiKeyRecord(UUID.fromString(parts[0]), UUID.fromString(parts[1]),
-                    Boolean.parseBoolean(parts[2]), Boolean.parseBoolean(parts[3]));
+                    Boolean.parseBoolean(parts[2]), expiresAt == 0 ? null : Instant.ofEpochMilli(expiresAt));
         }
     }
 
