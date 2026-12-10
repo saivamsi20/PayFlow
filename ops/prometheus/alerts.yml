@@ -15,7 +15,7 @@ groups:
         annotations:
           summary: Oldest outbox row pending for more than 60 s (broker down?)
       - alert: PayflowWebhookDlq
-        expr: increase(payflow_webhook_dlq_total]) > 0
+        expr: increase(payflow_webhook_dlq_total[5m]) > 0
         for: 1m
         labels: {severity: warning}
         annotations:
