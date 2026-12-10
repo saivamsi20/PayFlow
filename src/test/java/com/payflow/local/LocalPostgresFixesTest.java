@@ -282,6 +282,8 @@ class LocalPostgresFixesTest {
 
     // -------------------------------------------------------------- blocker 5
 
+    // -------------------------------------------------------------- blocker 5
+
     @Test
     void ledgerRowsAreImmutableForEveryRoleIncludingTheTableOwner() throws Exception {
         // FR-2.3: capture a real payment first, then try to mutate its rows as
