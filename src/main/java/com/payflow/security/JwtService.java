@@ -80,7 +80,7 @@ public class JwtService {
 
     private static RSAPrivateKey loadPrivate(String pem) {
         try {
-            String body = pem.replace("[REDACTED:ssh_private_key]", "")
+            String body = pem.replace("-----BEGIN PRIVATE KEY-----", "")
                     .replace("-----END PRIVATE KEY-----", "").replaceAll("\\s", "");
             var spec = new PKCS8EncodedKeySpec(Base64.getDecoder().decode(body));
             return (RSAPrivateKey) KeyFactory.getInstance("RSA").generatePrivate(spec);
