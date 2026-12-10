@@ -1,0 +1,45 @@
+# PayFlow CI (PRD 7.7): full suite on every pull request, K9 coverage gate.
+name: payflow-ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Cache Maven repository
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository
+          key: maven-${{ hashFiles('pom.xml') }}
+          restore-keys: maven-
+
+      - name: Unit tests (no containers required)
+        run: mvn -B test
+
+      # K9: JaCoCo gate (>= 85% on ledger, payment, idempotency, outbox)
+      # plus the Testcontainers integration suite against real
+      # PostgreSQL / Redis / Kafka (PRD 7.7: no mocks).
+      - name: Integration tests and coverage gate
+        run: mvn -B verify
+
+      - name: Archive test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-reports
+          path: |
+            target/surefire-reports
+            target/failsafe-reports
+            target/site/jacoco
