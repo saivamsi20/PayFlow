@@ -22,6 +22,7 @@ class LedgerPostingServiceTest {
     private LedgerEntryRepository entries;
     private WalletRepository wallets;
     private LedgerPostingService service;
+    private org.springframework.transaction.support.TransactionTemplate tx;
 
     private final UUID merchant = UUID.randomUUID();
     private Wallet feeWallet;
@@ -33,9 +34,17 @@ class LedgerPostingServiceTest {
     void setUp() {
         entries = mock(LedgerEntryRepository.class);
         wallets = mock(WalletRepository.class);
-        service = new LedgerPostingService(entries, wallets);
+        service = new LedgerPostingService(entries, wallets,
+                new io.micrometer.core.instrument.simple.SimpleMeterRegistry());
         when(entries.save(any())).thenAnswer(inv -> inv.getArgument(0));
         when(wallets.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        // post() is tx-mandatory (FR-2.2/FR-3.9): run every call inside a template
+        org.springframework.transaction.PlatformTransactionManager tm =
+                mock(org.springframework.transaction.PlatformTransactionManager.class);
+        when(tm.getTransaction(any())).thenReturn(
+                new org.springframework.transaction.support.SimpleTransactionStatus());
+        tx = new org.springframework.transaction.support.TransactionTemplate(tm);
 
         feeWallet = new Wallet(merchant, Wallet.WalletType.PLATFORM_FEE, "INR");
         escrowWallet = new Wallet(merchant, Wallet.WalletType.ESCROW, "INR");
@@ -61,7 +70,7 @@ class LedgerPostingServiceTest {
                 LedgerPostingService.Leg.of(escrowWallet.getId(),
                         LedgerEntry.Direction.CREDIT, 88000)));
 
-        assertThatCode(() -> service.post(request)).doesNotThrowAnyException();
+        assertThatCode(() -> tx.executeWithoutResult(s -> service.post(request))).doesNotThrowAnyException();
         assertThat(feeWallet.getCachedBalance()).isEqualTo(2000);
         assertThat(vendorWallet.getCachedBalance()).isEqualTo(10000);
         assertThat(escrowWallet.getCachedBalance()).isEqualTo(88000);
@@ -74,7 +83,7 @@ class LedgerPostingServiceTest {
                 java.util.List.of(LedgerPostingService.Leg.external(
                         LedgerPostingService.EXTERNAL_PAYER,
                         LedgerEntry.Direction.DEBIT, 100)));
-        assertThatThrownBy(() -> service.post(request))
+        assertThatThrownBy(() -> tx.executeWithoutResult(s -> service.post(request)))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("at least 2");
     }
@@ -88,7 +97,7 @@ class LedgerPostingServiceTest {
                                 LedgerEntry.Direction.DEBIT, 0),
                         LedgerPostingService.Leg.of(feeWallet.getId(),
                                 LedgerEntry.Direction.CREDIT, 0)));
-        assertThatThrownBy(() -> service.post(request))
+        assertThatThrownBy(() -> tx.executeWithoutResult(s -> service.post(request)))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("> 0");
     }
@@ -102,7 +111,7 @@ class LedgerPostingServiceTest {
                                 LedgerEntry.Direction.DEBIT, 100000),
                         LedgerPostingService.Leg.of(feeWallet.getId(),
                                 LedgerEntry.Direction.CREDIT, 99999)));
-        assertThatThrownBy(() -> service.post(request))
+        assertThatThrownBy(() -> tx.executeWithoutResult(s -> service.post(request)))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("SUM(CREDIT) - SUM(DEBIT) must be 0");
     }
@@ -118,7 +127,7 @@ class LedgerPostingServiceTest {
                                 LedgerEntry.Direction.DEBIT, 100),
                         LedgerPostingService.Leg.of(usdWallet.getId(),
                                 LedgerEntry.Direction.CREDIT, 100)));
-        assertThatThrownBy(() -> service.post(request))
+        assertThatThrownBy(() -> tx.executeWithoutResult(s -> service.post(request)))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("currency");
     }
@@ -132,7 +141,7 @@ class LedgerPostingServiceTest {
                                 LedgerEntry.Direction.DEBIT, 100),
                         LedgerPostingService.Leg.of(feeWallet.getId(),
                                 LedgerEntry.Direction.CREDIT, 100)));
-        assertThatThrownBy(() -> service.post(request))
+        assertThatThrownBy(() -> tx.executeWithoutResult(s -> service.post(request)))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("EUR");
     }
@@ -147,7 +156,7 @@ class LedgerPostingServiceTest {
                                 LedgerEntry.Direction.DEBIT, 88000),
                         LedgerPostingService.Leg.of(availableWallet.getId(),
                                 LedgerEntry.Direction.CREDIT, 88000)));
-        assertThatCode(() -> service.post(request)).doesNotThrowAnyException();
+        assertThatCode(() -> tx.executeWithoutResult(s -> service.post(request))).doesNotThrowAnyException();
         assertThat(escrowWallet.getCachedBalance()).isZero();
         assertThat(availableWallet.getCachedBalance()).isEqualTo(88000);
     }
