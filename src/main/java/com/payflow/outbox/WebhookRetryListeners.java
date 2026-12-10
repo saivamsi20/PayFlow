@@ -1,7 +1,8 @@
 package com.payflow.outbox;
 
+import jakarta.annotation.PreDestroy;
+import org.slf4j.LoggerFactory;
 import org.springframework.kafka.annotation.KafkaListener;
-import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.support.Acknowledgment;
 import org.springframework.stereotype.Component;
 
@@ -13,25 +14,30 @@ import java.util.concurrent.TimeUnit;
 
 /**
  * Retry topic consumers (FR-5.7): payflow.webhooks.retry.1m/.5m/.30m/.2h
- * hold records until due, then run the next attempt; the fifth failure
- * goes to payflow.webhooks.dlq. Kafka offsets commit only after the
- * attempt is logged and any next publish succeeded (FR-5.5).
+ * hold records until due, then run the NEXT attempt (the envelope carries
+ * attempt + 1); the fifth failure goes to payflow.webhooks.dlq through the
+ * {@link WebhookRetryRouter}. Kafka offsets commit only after the attempt is
+ * logged and any next publish succeeded (FR-5.5).
  */
 @Component
 public class WebhookRetryListeners {
 
     private final DelayQueue<DeferredDelivery> queue = new DelayQueue<>();
     private final WebhookAttemptExecutor executor;
-    private final WebhookRetryPolicy policy;
-    private final KafkaTemplate<String, String> kafka;
+    private final WebhookRetryRouter router;
     private final Thread worker;
+    private volatile boolean running = true;
 
-    public WebhookRetryListeners(WebhookAttemptExecutor executor, WebhookRetryPolicy policy,
-                                 KafkaTemplate<String, String> kafka) {
+    public WebhookRetryListeners(WebhookAttemptExecutor executor, WebhookRetryRouter router) {
         this.executor = executor;
-        this.policy = policy;
-        this.kafka = kafka;
+        this.router = router;
         this.worker = Thread.ofVirtual().name("webhook-retry-worker").start(this::drainQueue);
+    }
+
+    @PreDestroy
+    void stop() {
+        running = false;
+        worker.interrupt();
     }
 
     public record DeferredDelivery(WebhookDeliveryListener.Task task, UUID endpointId,
@@ -73,8 +79,15 @@ public class WebhookRetryListeners {
     /** Manual replay starts a fresh chain at attempt 1 (FR-5.9). */
     @KafkaListener(id = "payflow-replay", topics = WebhookRetryPolicy.TOPIC_REPLAY)
     public void onReplay(String message, Acknowledgment ack) {
-        RetryEnvelope envelope = RetryEnvelope.fromJson(message);
-        run(envelope.task(), envelope.endpointId(), ack);
+        try {
+            RetryEnvelope envelope = RetryEnvelope.fromJson(message);
+            run(envelope.task(), envelope.endpointId(), ack);
+        } catch (Exception e) {
+            router.deadLetterRaw(message);
+            if (ack != null) {
+                ack.acknowledge();
+            }
+        }
     }
 
     private void enqueue(String message, Acknowledgment ack) {
@@ -89,7 +102,7 @@ public class WebhookRetryListeners {
             }
         } catch (Exception e) {
             // Malformed record: dead-letter rather than loop forever
-            kafka.send(WebhookRetryPolicy.TOPIC_DLQ, "malformed", message);
+            router.deadLetterRaw(message);
             if (ack != null) {
                 ack.acknowledge();
             }
@@ -97,15 +110,18 @@ public class WebhookRetryListeners {
     }
 
     private void drainQueue() {
-        while (true) {
+        while (running) {
             try {
                 DeferredDelivery delivery = queue.take();
+                if (!running) {
+                    break;
+                }
                 run(delivery.task(), delivery.endpointId(), delivery.ack());
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 return;
             } catch (Exception e) {
-                org.slf4j.LoggerFactory.getLogger(WebhookRetryListeners.class)
+                LoggerFactory.getLogger(WebhookRetryListeners.class)
                         .warn("Retry processing deferred: {}", e.getMessage());
             }
         }
@@ -114,17 +130,10 @@ public class WebhookRetryListeners {
     private void run(WebhookDeliveryListener.Task task, UUID endpointId, Acknowledgment ack) {
         byte[] body = task.payload().getBytes(java.nio.charset.StandardCharsets.UTF_8);
         WebhookAttemptExecutor.AttemptResult result = executor.attempt(task.eventId(),
-                endpointId, task.organizationId(), task.attemptNumber(), body,
-                task.replayedFromId());
+                task.eventType(), task.chainId(), endpointId, task.organizationId(),
+                task.attemptNumber(), body, task.replayedFromId());
         if (!result.success()) {
-            if (task.attemptNumber() < WebhookRetryPolicy.MAX_ATTEMPTS) {
-                long scheduledAt = policy.nextAttemptAt(task.attemptNumber()).toEpochMilli();
-                kafka.send(policy.nextTopic(task.attemptNumber()), task.eventId(),
-                        new RetryEnvelope(task, endpointId, scheduledAt).toJson());
-            } else {
-                kafka.send(WebhookRetryPolicy.TOPIC_DLQ, task.eventId(),
-                        new RetryEnvelope(task, endpointId, 0).toJson());
-            }
+            router.afterFailure(task, endpointId);
         }
         if (ack != null) {
             ack.acknowledge();

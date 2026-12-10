@@ -1,11 +1,13 @@
 package com.payflow.outbox;
 
+import com.payflow.common.json.PostgresJsonbJdbcType;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import org.hibernate.annotations.JdbcType;
 
 import java.time.Instant;
 import java.util.UUID;
@@ -27,22 +29,23 @@ public class WebhookEndpoint {
     @Column(name = "organization_id", nullable = false)
     private UUID organizationId;
 
-    @Column(nullable = false)
+    @Column(nullable = false, columnDefinition = "text")
     private String url;
 
-    /** JSON array of event types or ["*"]. */
+    /** JSON array of event types or ["*"]; jsonb bound through PostgresJsonbJdbcType. */
+    @JdbcType(PostgresJsonbJdbcType.class)
     @Column(name = "event_types", nullable = false, columnDefinition = "jsonb")
     private String eventTypes;
 
     @Enumerated(EnumType.STRING)
-    @Column(nullable = false)
+    @Column(nullable = false, length = 10)
     private Status status;
 
     @Column(name = "secret_encrypted", nullable = false)
     private byte[] secretEncrypted;
 
     @Enumerated(EnumType.STRING)
-    @Column(name = "chaos_mode", nullable = false)
+    @Column(name = "chaos_mode", nullable = false, length = 8)
     private ChaosMode chaosMode;
 
     @Column(name = "created_at", nullable = false)
@@ -85,6 +88,18 @@ public class WebhookEndpoint {
         return status;
     }
 
+    public void setStatus(Status status) {
+        this.status = status;
+    }
+
+    public void setEventTypes(String eventTypesJson) {
+        this.eventTypes = eventTypesJson;
+    }
+
+    public void setChaosMode(ChaosMode chaosMode) {
+        this.chaosMode = chaosMode;
+    }
+
     public byte[] getSecretEncrypted() {
         return secretEncrypted;
     }
@@ -95,10 +110,6 @@ public class WebhookEndpoint {
 
     public Instant getCreatedAt() {
         return createdAt;
-    }
-
-    public void setChaosMode(ChaosMode mode) {
-        this.chaosMode = mode;
     }
 
     public boolean subscribesTo(String eventType) {

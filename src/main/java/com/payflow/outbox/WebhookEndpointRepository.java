@@ -12,5 +12,7 @@ public interface WebhookEndpointRepository extends JpaRepository<WebhookEndpoint
 
     List<WebhookEndpoint> findByOrganizationId(UUID organizationId);
 
+    List<WebhookEndpoint> findByOrganizationIdOrderByCreatedAtDesc(UUID organizationId);
+
     long countByOrganizationId(UUID organizationId);
 }
