@@ -18,14 +18,17 @@ public interface ApiKeyRepository extends JpaRepository<ApiKey, UUID> {
 
     List<ApiKey> findByStatusAndExpiresAtBefore(ApiKey.Status status, java.time.Instant cutoff);
 
-    /** FR-1.6 key list: newest first, keyset-paginated within one organization. */
-    @Query("""
-            SELECT k FROM ApiKey k
-            WHERE k.organizationId = :orgId
-              AND (:cursorCreatedAt IS NULL OR (k.createdAt < :cursorCreatedAt
-                    OR (k.createdAt = :cursorCreatedAt AND k.id < :cursorId)))
-            ORDER BY k.createdAt DESC, k.id DESC
-            """)
+    /**
+     * FR-1.6 key list: newest first, keyset-paginated within one organization.
+     * Native with explicit CASTs (PostgreSQL cannot infer an untyped NULL bind).
+     */
+    @Query(value = """
+            SELECT k.* FROM api_keys k
+            WHERE k.organization_id = :orgId
+              AND (CAST(:cursorCreatedAt AS timestamptz) IS NULL OR (k.created_at < :cursorCreatedAt
+                    OR (k.created_at = :cursorCreatedAt AND k.id < CAST(:cursorId AS uuid))))
+            ORDER BY k.created_at DESC, k.id DESC
+            """, nativeQuery = true)
     List<ApiKey> pageByOrg(@Param("orgId") UUID orgId,
                            @Param("cursorCreatedAt") Instant cursorCreatedAt,
                            @Param("cursorId") UUID cursorId,

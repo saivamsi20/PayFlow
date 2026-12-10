@@ -80,8 +80,12 @@ public class WithdrawalService {
                                 "amount", amount,
                                 "currency", currency,
                                 "transactionId", transactionId.toString())));
+                // posting.post already applied the debit to w.cachedBalance
+                // (same persistence context, same managed entity), so
+                // w.getCachedBalance() is the post-withdrawal balance;
+                // subtracting amount again would double-count it.
                 return new Result(transactionId, amount, currency,
-                        w.getCachedBalance() - amount, java.time.Instant.now());
+                        w.getCachedBalance(), java.time.Instant.now());
             }));
         }
     }

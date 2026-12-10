@@ -15,41 +15,47 @@ public interface PaymentIntentRepository extends JpaRepository<PaymentIntent, UU
 
     List<PaymentIntent> findByOrganizationIdOrderByCreatedAtDesc(UUID organizationId, Pageable page);
 
-    @Query("""
-            SELECT p FROM PaymentIntent p
-            WHERE p.organizationId = :orgId
-              AND (:state IS NULL OR p.state = :state)
-            ORDER BY p.createdAt DESC
-            """)
+    /**
+     * Org-scoped list. Native with explicit CASTs: nullable filter/keyset
+     * parameters must be typed server-side (PostgreSQL cannot infer an
+     * untyped NULL bind), so the ":param IS NULL OR ..." pattern needs
+     * CAST(? AS timestamptz / varchar / uuid).
+     */
+    @Query(value = """
+            SELECT p.* FROM payment_intents p
+            WHERE p.organization_id = :orgId
+              AND (CAST(:state AS varchar) IS NULL OR p.state = :state)
+            ORDER BY p.created_at DESC
+            """, nativeQuery = true)
     List<PaymentIntent> pageByOrg(@Param("orgId") UUID orgId,
-                                  @Param("state") PaymentIntent.State state, Pageable page);
+                                  @Param("state") String state, Pageable page);
 
     /** FR-3.8: keyset pagination (created_at, id), newest first. */
-    @Query("""
-            SELECT p FROM PaymentIntent p
-            WHERE p.organizationId = :orgId
-              AND (:state IS NULL OR p.state = :state)
-              AND (:cursorCreatedAt IS NULL OR (p.createdAt < :cursorCreatedAt
-                    OR (p.createdAt = :cursorCreatedAt AND p.id < :cursorId)))
-            ORDER BY p.createdAt DESC, p.id DESC
-            """)
+    @Query(value = """
+            SELECT p.* FROM payment_intents p
+            WHERE p.organization_id = :orgId
+              AND (CAST(:state AS varchar) IS NULL OR p.state = :state)
+              AND (CAST(:cursorCreatedAt AS timestamptz) IS NULL OR (p.created_at < :cursorCreatedAt
+                    OR (p.created_at = :cursorCreatedAt AND p.id < CAST(:cursorId AS uuid))))
+            ORDER BY p.created_at DESC, p.id DESC
+            """, nativeQuery = true)
     List<PaymentIntent> pageByOrgKeyset(@Param("orgId") UUID orgId,
-                                        @Param("state") PaymentIntent.State state,
+                                        @Param("state") String state,
                                         @Param("cursorCreatedAt") java.time.Instant cursorCreatedAt,
                                         @Param("cursorId") UUID cursorId,
                                         Pageable page);
 
     /** Admin cross-org read (PRD 3.2): optional organization filter, keyset pagination. */
-    @Query("""
-            SELECT p FROM PaymentIntent p
-            WHERE (:orgId IS NULL OR p.organizationId = :orgId)
-              AND (:state IS NULL OR p.state = :state)
-              AND (:cursorCreatedAt IS NULL OR (p.createdAt < :cursorCreatedAt
-                    OR (p.createdAt = :cursorCreatedAt AND p.id < :cursorId)))
-            ORDER BY p.createdAt DESC, p.id DESC
-            """)
+    @Query(value = """
+            SELECT p.* FROM payment_intents p
+            WHERE (CAST(:orgId AS uuid) IS NULL OR p.organization_id = :orgId)
+              AND (CAST(:state AS varchar) IS NULL OR p.state = :state)
+              AND (CAST(:cursorCreatedAt AS timestamptz) IS NULL OR (p.created_at < :cursorCreatedAt
+                    OR (p.created_at = :cursorCreatedAt AND p.id < CAST(:cursorId AS uuid))))
+            ORDER BY p.created_at DESC, p.id DESC
+            """, nativeQuery = true)
     List<PaymentIntent> pageForAdmin(@Param("orgId") UUID orgId,
-                                     @Param("state") PaymentIntent.State state,
+                                     @Param("state") String state,
                                      @Param("cursorCreatedAt") java.time.Instant cursorCreatedAt,
                                      @Param("cursorId") UUID cursorId,
                                      Pageable page);

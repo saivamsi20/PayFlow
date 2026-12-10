@@ -16,14 +16,17 @@ public interface UserRepository extends JpaRepository<UserAccount, UUID> {
 
     boolean existsByRole(Role role);
 
-    /** FR-1.3 user list: newest first, keyset-paginated within one organization. */
-    @Query("""
-            SELECT u FROM UserAccount u
-            WHERE u.organizationId = :orgId
-              AND (:cursorCreatedAt IS NULL OR (u.createdAt < :cursorCreatedAt
-                    OR (u.createdAt = :cursorCreatedAt AND u.id < :cursorId)))
-            ORDER BY u.createdAt DESC, u.id DESC
-            """)
+    /**
+     * FR-1.3 user list: newest first, keyset-paginated within one organization.
+     * Native with explicit CASTs (PostgreSQL cannot infer an untyped NULL bind).
+     */
+    @Query(value = """
+            SELECT u.* FROM users u
+            WHERE u.organization_id = :orgId
+              AND (CAST(:cursorCreatedAt AS timestamptz) IS NULL OR (u.created_at < :cursorCreatedAt
+                    OR (u.created_at = :cursorCreatedAt AND u.id < CAST(:cursorId AS uuid))))
+            ORDER BY u.created_at DESC, u.id DESC
+            """, nativeQuery = true)
     List<UserAccount> pageByOrg(@Param("orgId") UUID orgId,
                                 @Param("cursorCreatedAt") Instant cursorCreatedAt,
                                 @Param("cursorId") UUID cursorId,

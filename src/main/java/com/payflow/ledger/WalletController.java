@@ -107,20 +107,26 @@ public class WalletController {
                 parsed == null ? null : parsed.createdAt(),
                 parsed == null ? null : parsed.id(), page);
 
+        // LinkedHashMap instead of Map.ofEntries: Map.entry throws NPE for
+        // null values, and payment_intent_id / reverses_transaction_group_id
+        // are legitimately null on withdrawal and non-reversal entries.
         List<Map<String, Object>> items = rows.stream()
-                .<Map<String, Object>>map(e -> Map.ofEntries(
-                        Map.entry("id", e.getId().toString()),
-                        Map.entry("transaction_group_id", e.getTransactionId().toString()),
-                        Map.entry("entry_seq", entrySeq(e)),
-                        Map.entry("entry_type", e.getDirection().name()),
-                        Map.entry("amount", e.getAmount()),
-                        Map.entry("currency", e.getCurrency()),
-                        Map.entry("operation", e.getOperation()),
-                        Map.entry("payment_intent_id", e.getPaymentIntentId() == null
-                                ? null : e.getPaymentIntentId().toString()),
-                        Map.entry("reverses_transaction_group_id", e.getReversesTransactionId() == null
-                                ? null : e.getReversesTransactionId().toString()),
-                        Map.entry("created_at", e.getCreatedAt().toString())))
+                .<Map<String, Object>>map(e -> {
+                    Map<String, Object> item = new java.util.LinkedHashMap<>();
+                    item.put("id", e.getId().toString());
+                    item.put("transaction_group_id", e.getTransactionId().toString());
+                    item.put("entry_seq", entrySeq(e));
+                    item.put("entry_type", e.getDirection().name());
+                    item.put("amount", e.getAmount());
+                    item.put("currency", e.getCurrency());
+                    item.put("operation", e.getOperation());
+                    item.put("payment_intent_id", e.getPaymentIntentId() == null
+                            ? null : e.getPaymentIntentId().toString());
+                    item.put("reverses_transaction_group_id", e.getReversesTransactionId() == null
+                            ? null : e.getReversesTransactionId().toString());
+                    item.put("created_at", e.getCreatedAt().toString());
+                    return item;
+                })
                 .toList();
 
         String next = null;
@@ -128,7 +134,11 @@ public class WalletController {
             LedgerEntry last = rows.get(rows.size() - 1);
             next = PageCursor.encode(last.getCreatedAt(), last.getId());
         }
-        return Map.of("items", items, "next_cursor", next);
+        // Map.of rejects null values; next_cursor is null on the last page.
+        Map<String, Object> body = new java.util.LinkedHashMap<>();
+        body.put("items", items);
+        body.put("next_cursor", next);
+        return body;
     }
 
     /**

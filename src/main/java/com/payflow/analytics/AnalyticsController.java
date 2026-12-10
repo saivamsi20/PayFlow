@@ -13,6 +13,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -75,7 +76,7 @@ public class AnalyticsController {
                     row.put("payment_count", rs.getLong(3));
                     row.put("captured_amount", rs.getLong(4));
                     return row;
-                }, org, since.atStartOfDay(ZoneOffset.UTC).toInstant());
+                }, org, since.atStartOfDay(ZoneOffset.UTC).toOffsetDateTime());
     }
 
     private Map<String, Object> countsByState(UUID org) {
@@ -105,7 +106,7 @@ public class AnalyticsController {
                     row.put("currency", rs.getString(2));
                     row.put("amount", rs.getLong(3));
                     return row;
-                }, org, since.atStartOfDay(ZoneOffset.UTC).toInstant());
+                }, org, since.atStartOfDay(ZoneOffset.UTC).toOffsetDateTime());
     }
 
     private List<Map<String, Object>> walletBalances(UUID org) {

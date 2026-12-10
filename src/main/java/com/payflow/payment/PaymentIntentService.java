@@ -434,21 +434,23 @@ public class PaymentIntentService {
 
     public List<PaymentIntent> list(UUID organizationId, PaymentIntent.State state, int limit) {
         Pageable page = PageRequest.of(0, Math.min(Math.max(limit, 1), 200));
-        return intents.pageByOrg(organizationId, state, page);
+        return intents.pageByOrg(organizationId, state == null ? null : state.name(), page);
     }
 
     /** FR-3.8: keyset page for the caller's organization. */
     public List<PaymentIntent> pageForOrg(UUID organizationId, PaymentIntent.State state,
                                           java.time.Instant cursorCreatedAt, UUID cursorId,
                                           Pageable page) {
-        return intents.pageByOrgKeyset(organizationId, state, cursorCreatedAt, cursorId, page);
+        return intents.pageByOrgKeyset(organizationId, state == null ? null : state.name(),
+                cursorCreatedAt, cursorId, page);
     }
 
     /** PRD 3.2: PLATFORM_ADMIN reads across organizations, optionally filtered. */
     public List<PaymentIntent> pageForAdmin(UUID organizationFilter, PaymentIntent.State state,
                                             java.time.Instant cursorCreatedAt, UUID cursorId,
                                             Pageable page) {
-        return intents.pageForAdmin(organizationFilter, state, cursorCreatedAt, cursorId, page);
+        return intents.pageForAdmin(organizationFilter, state == null ? null : state.name(),
+                cursorCreatedAt, cursorId, page);
     }
 
     // --------------------------------------------------------------- helpers
