@@ -1,11 +1,13 @@
 package com.payflow.payment;
 
+import com.payflow.common.json.PostgresJsonbJdbcType;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import org.hibernate.annotations.JdbcType;
 
 import java.time.Instant;
 import java.util.UUID;
@@ -34,12 +36,14 @@ public class PaymentIntent {
     private String currency;
 
     @Enumerated(EnumType.STRING)
-    @Column(nullable = false)
+    @Column(nullable = false, length = 12)
     private State state;
 
-    @Column(name = "merchant_reference")
+    @Column(name = "merchant_reference", length = 64)
     private String merchantReference;
 
+    /** Immutable copy of the active rule set (FR-3.1); jsonb bound through PostgresJsonbJdbcType. */
+    @JdbcType(PostgresJsonbJdbcType.class)
     @Column(name = "split_snapshot", nullable = false, columnDefinition = "jsonb")
     private String splitSnapshot;
 
@@ -49,10 +53,10 @@ public class PaymentIntent {
     @Column(name = "escrow_amount")
     private Long escrowAmount;
 
-    @Column(name = "idempotency_key")
+    @Column(name = "idempotency_key", length = 64)
     private String idempotencyKey;
 
-    @Column(nullable = false)
+    @Column(nullable = false, length = 20)
     private String operation;
 
     @Column(name = "created_at", nullable = false)

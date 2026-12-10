@@ -33,7 +33,7 @@ public class SplitRule {
     private String currency;
 
     @Enumerated(EnumType.STRING)
-    @Column(name = "destination_type", nullable = false)
+    @Column(name = "destination_type", nullable = false, length = 14)
     private DestinationType destinationType;
 
     @Column(name = "destination_wallet_id")
@@ -43,7 +43,7 @@ public class SplitRule {
     private UUID subVendorOrganizationId;
 
     @Enumerated(EnumType.STRING)
-    @Column(name = "rule_type", nullable = false)
+    @Column(name = "rule_type", nullable = false, length = 10)
     private RuleType ruleType;
 
     @Column

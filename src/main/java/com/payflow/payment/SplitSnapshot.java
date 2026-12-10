@@ -12,14 +12,14 @@ import java.util.UUID;
  */
 public record SplitSnapshot(List<Leg> legs) {
 
-    public record Leg(String destinationType, UUID destinationWalletId,
+    public record Leg(UUID ruleId, String destinationType, UUID destinationWalletId,
                       UUID subVendorOrganizationId, String ruleType, Integer bps,
                       Long fixedAmount, int ordinal) {
     }
 
     public static SplitSnapshot of(List<SplitRule> rules) {
         List<Leg> legs = rules.stream()
-                .map(r -> new Leg(r.getDestinationType().name(), r.getDestinationWalletId(),
+                .map(r -> new Leg(r.getId(), r.getDestinationType().name(), r.getDestinationWalletId(),
                         r.getSubVendorOrganizationId(), r.getRuleType().name(), r.getBps(),
                         r.getFixedAmount(), r.getOrdinal()))
                 .toList();
@@ -86,6 +86,36 @@ public record SplitSnapshot(List<Leg> legs) {
     public record ComputedSplit(long fixedTotal, List<ComputedLeg> legs) {
         public long totalCredits() {
             return legs.stream().mapToLong(ComputedLeg::amount).sum();
+        }
+
+        /**
+         * FR-3.3 rule 2: a PLATFORM_FEE rule names no wallet (the DDL forbids
+         * destination_wallet_id on that type), so its leg is routed here to the
+         * platform organization's PLATFORM_FEE wallet of the intent's currency.
+         * ESCROW and AVAILABLE legs must already carry a wallet; a missing one
+         * is data corruption and fails fast instead of reaching the lock manager.
+         */
+        public ComputedSplit resolvePlatformFee(UUID platformFeeWalletId) {
+            if (platformFeeWalletId == null) {
+                throw new IllegalStateException("PLATFORM_FEE wallet must be resolved before capture");
+            }
+            List<ComputedLeg> resolved = legs.stream()
+                    .map(leg -> leg.walletId() != null ? leg
+                            : "PLATFORM_FEE".equals(leg.source().destinationType())
+                                    ? new ComputedLeg(leg.source(), platformFeeWalletId, leg.amount())
+                                    : leg)
+                    .toList();
+            for (ComputedLeg leg : resolved) {
+                if (leg.walletId() == null) {
+                    throw new IllegalStateException("Split leg of type "
+                            + leg.source().destinationType() + " has no destination wallet");
+                }
+            }
+            return new ComputedSplit(fixedTotal, resolved);
+        }
+
+        public List<UUID> walletIds() {
+            return legs.stream().map(ComputedLeg::walletId).distinct().toList();
         }
     }
 }
