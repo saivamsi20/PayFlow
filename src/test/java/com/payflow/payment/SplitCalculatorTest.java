@@ -18,10 +18,10 @@ class SplitCalculatorTest {
 
     private static SplitSnapshot snapshot(int feeBps, int vendorBps, int escrowBps) {
         return new SplitSnapshot(List.of(
-                new SplitSnapshot.Leg("PLATFORM_FEE", null, null, "PERCENTAGE", feeBps, null, 1),
-                new SplitSnapshot.Leg("AVAILABLE", UUID.randomUUID(), UUID.randomUUID(),
+                new SplitSnapshot.Leg(null, "PLATFORM_FEE", null, null, "PERCENTAGE", feeBps, null, 1),
+                new SplitSnapshot.Leg(null, "AVAILABLE", UUID.randomUUID(), UUID.randomUUID(),
                         "PERCENTAGE", vendorBps, null, 2),
-                new SplitSnapshot.Leg("ESCROW", UUID.randomUUID(), null,
+                new SplitSnapshot.Leg(null, "ESCROW", UUID.randomUUID(), null,
                         "PERCENTAGE", escrowBps, null, 3)));
     }
 
@@ -65,9 +65,9 @@ class SplitCalculatorTest {
         UUID vendorWallet = UUID.randomUUID();
         UUID vendorOrg = UUID.randomUUID();
         SplitSnapshot snapshot = new SplitSnapshot(List.of(
-                new SplitSnapshot.Leg("PLATFORM_FEE", null, null, "PERCENTAGE", 200, null, 1),
-                new SplitSnapshot.Leg("AVAILABLE", vendorWallet, vendorOrg, "FIXED", null, 500L, 2),
-                new SplitSnapshot.Leg("ESCROW", UUID.randomUUID(), null, "PERCENTAGE", 9800, null, 3)));
+                new SplitSnapshot.Leg(null, "PLATFORM_FEE", null, null, "PERCENTAGE", 200, null, 1),
+                new SplitSnapshot.Leg(null, "AVAILABLE", vendorWallet, vendorOrg, "FIXED", null, 500L, 2),
+                new SplitSnapshot.Leg(null, "ESCROW", UUID.randomUUID(), null, "PERCENTAGE", 9800, null, 3)));
         SplitSnapshot.ComputedSplit split = snapshot.compute(10000);
         Map<String, Long> legs = byDestination(split);
         assertThat(legs.get("AVAILABLE")).isEqualTo(500);
@@ -79,10 +79,10 @@ class SplitCalculatorTest {
     @Test
     void fixedTotalAtLeastAmountIsRejected() {
         SplitSnapshot snapshot = new SplitSnapshot(List.of(
-                new SplitSnapshot.Leg("PLATFORM_FEE", null, null, "PERCENTAGE", 200, null, 1),
-                new SplitSnapshot.Leg("AVAILABLE", UUID.randomUUID(), UUID.randomUUID(),
+                new SplitSnapshot.Leg(null, "PLATFORM_FEE", null, null, "PERCENTAGE", 200, null, 1),
+                new SplitSnapshot.Leg(null, "AVAILABLE", UUID.randomUUID(), UUID.randomUUID(),
                         "FIXED", null, 500L, 2),
-                new SplitSnapshot.Leg("ESCROW", UUID.randomUUID(), null, "PERCENTAGE", 9800, null, 3)));
+                new SplitSnapshot.Leg(null, "ESCROW", UUID.randomUUID(), null, "PERCENTAGE", 9800, null, 3)));
         assertThatThrownBy(() -> snapshot.compute(300))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("SPLIT_FIXED_EXCEEDS_AMOUNT");
@@ -98,5 +98,61 @@ class SplitCalculatorTest {
             assertThat(legs.get("ESCROW")).isGreaterThanOrEqualTo(1);
             assertThat(split.totalCredits()).isEqualTo(amount);
         }
+    }
+
+    @Test
+    void platformFeeLegCarriesNoWalletUntilCaptureResolvesIt() {
+        SplitSnapshot.ComputedSplit split = snapshot(200, 1000, 8800).compute(100000);
+        SplitSnapshot.ComputedLeg feeLeg = split.legs().stream()
+                .filter(l -> "PLATFORM_FEE".equals(l.source().destinationType()))
+                .findFirst().orElseThrow();
+        // the DDL forbids a wallet on PLATFORM_FEE rules, so the snapshot leg has none
+        assertThat(feeLeg.walletId()).isNull();
+        assertThat(feeLeg.amount()).isEqualTo(2000);
+    }
+
+    @Test
+    void resolvePlatformFeeRoutesTheFeeLegToThePlatformWalletAndKeepsTheRest() {
+        SplitSnapshot.ComputedSplit split = snapshot(200, 1000, 8800).compute(100000);
+        UUID platformWallet = UUID.randomUUID();
+
+        SplitSnapshot.ComputedSplit resolved = split.resolvePlatformFee(platformWallet);
+
+        assertThat(resolved.legs()).hasSize(3);
+        assertThat(resolved.totalCredits()).isEqualTo(100000);
+        SplitSnapshot.ComputedLeg feeLeg = resolved.legs().stream()
+                .filter(l -> "PLATFORM_FEE".equals(l.source().destinationType()))
+                .findFirst().orElseThrow();
+        assertThat(feeLeg.walletId()).isEqualTo(platformWallet);
+        assertThat(feeLeg.amount()).isEqualTo(2000);
+        // ESCROW and AVAILABLE legs are untouched
+        assertThat(resolved.legs().stream()
+                .filter(l -> !"PLATFORM_FEE".equals(l.source().destinationType()))
+                .map(SplitSnapshot.ComputedLeg::walletId))
+                .containsExactlyInAnyOrderElementsOf(split.legs().stream()
+                        .filter(l -> !"PLATFORM_FEE".equals(l.source().destinationType()))
+                        .map(SplitSnapshot.ComputedLeg::walletId).toList());
+        // every leg now names a wallet, so lock ordering never sees a null
+        assertThat(resolved.walletIds()).hasSize(3).doesNotContainNull();
+    }
+
+    @Test
+    void resolvePlatformFeeWithoutAPlatformWalletIsRejected() {
+        SplitSnapshot.ComputedSplit split = snapshot(200, 1000, 8800).compute(100000);
+        assertThatThrownBy(() -> split.resolvePlatformFee(null))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("PLATFORM_FEE");
+    }
+
+    @Test
+    void aNonFeeLegWithoutAWalletFailsFastInsteadOfNpeInLockOrdering() {
+        SplitSnapshot corrupted = new SplitSnapshot(List.of(
+                new SplitSnapshot.Leg(null, "PLATFORM_FEE", null, null, "PERCENTAGE", 200, null, 1),
+                new SplitSnapshot.Leg(null, "AVAILABLE", null, UUID.randomUUID(), "PERCENTAGE", 1000, null, 2),
+                new SplitSnapshot.Leg(null, "ESCROW", UUID.randomUUID(), null, "PERCENTAGE", 8800, null, 3)));
+        SplitSnapshot.ComputedSplit split = corrupted.compute(100000);
+        assertThatThrownBy(() -> split.resolvePlatformFee(UUID.randomUUID()))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("AVAILABLE");
     }
 }
