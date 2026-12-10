@@ -1,6 +1,7 @@
 package com.payflow.ledger;
 
 import com.payflow.common.error.ApiProblemException;
+import com.payflow.common.web.PageCursor;
 import com.payflow.tenancy.CurrentUser;
 import com.payflow.tenancy.Role;
 import jakarta.validation.Valid;
@@ -21,9 +22,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.nio.charset.StandardCharsets;
 import java.time.Instant;
-import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -64,11 +63,7 @@ public class WalletController {
     public List<Map<String, Object>> list(
             @RequestParam(required = false) UUID organization_id) {
         return wallets.findByOrganizationId(scope(organization_id)).stream()
-                .<Map<String, Object>>map(w -> Map.of(
-                        "id", w.getId().toString(),
-                        "type", w.getType().name(),
-                        "currency", w.getCurrency(),
-                        "cachedBalance", w.getCachedBalance()))
+                .<Map<String, Object>>map(WalletController::walletView)
                 .toList();
     }
 
@@ -78,11 +73,15 @@ public class WalletController {
                                       @RequestParam(required = false) UUID organization_id) {
         Wallet w = wallets.findByIdAndOrganizationId(id, scope(organization_id))
                 .orElseThrow(ApiProblemException::notFound);
+        return walletView(w);
+    }
+
+    private static Map<String, Object> walletView(Wallet w) {
         return Map.of(
                 "id", w.getId().toString(),
                 "type", w.getType().name(),
                 "currency", w.getCurrency(),
-                "cachedBalance", w.getCachedBalance());
+                "cached_balance", w.getCachedBalance());
     }
 
     /** Cursor pagination, default 50, maximum 200 (FR-2.6). */
@@ -100,7 +99,7 @@ public class WalletController {
         int effectiveLimit = Math.min(Math.max(limit, 1), 200);
         Instant fromTs = from == null ? null : Instant.parse(from);
         Instant toTs = to == null ? null : Instant.parse(to);
-        Cursor parsed = cursor == null ? null : Cursor.decode(cursor);
+        PageCursor.Cursor parsed = cursor == null ? null : PageCursor.decode(cursor);
 
         Pageable page = PageRequest.of(0, effectiveLimit);
         List<LedgerEntry> rows = entries.pageByWallet(wallet.getId(), fromTs, toTs,
@@ -110,23 +109,43 @@ public class WalletController {
 
         List<Map<String, Object>> items = rows.stream()
                 .<Map<String, Object>>map(e -> Map.ofEntries(
-                        Map.entry("transactionId", e.getTransactionId().toString()),
-                        Map.entry("direction", e.getDirection().name()),
+                        Map.entry("id", e.getId().toString()),
+                        Map.entry("transaction_group_id", e.getTransactionId().toString()),
+                        Map.entry("entry_seq", entrySeq(e)),
+                        Map.entry("entry_type", e.getDirection().name()),
                         Map.entry("amount", e.getAmount()),
                         Map.entry("currency", e.getCurrency()),
-                        Map.entry("paymentIntentId", e.getPaymentIntentId() == null
-                                ? "" : e.getPaymentIntentId().toString()),
-                        Map.entry("reversesTransactionId", e.getReversesTransactionId() == null
-                                ? "" : e.getReversesTransactionId().toString()),
-                        Map.entry("createdAt", e.getCreatedAt().toString())))
+                        Map.entry("operation", e.getOperation()),
+                        Map.entry("payment_intent_id", e.getPaymentIntentId() == null
+                                ? null : e.getPaymentIntentId().toString()),
+                        Map.entry("reverses_transaction_group_id", e.getReversesTransactionId() == null
+                                ? null : e.getReversesTransactionId().toString()),
+                        Map.entry("created_at", e.getCreatedAt().toString())))
                 .toList();
 
         String next = null;
         if (rows.size() == effectiveLimit) {
             LedgerEntry last = rows.get(rows.size() - 1);
-            next = Cursor.encode(last.getCreatedAt(), last.getId());
+            next = PageCursor.encode(last.getCreatedAt(), last.getId());
         }
-        return Map.of("items", items, "nextCursor", next == null ? "" : next);
+        return Map.of("items", items, "next_cursor", next);
+    }
+
+    /**
+     * Position of the entry inside its transaction group, 0-based, ordered by
+     * (created_at, id) — the contract's entry_seq (LLD D4 uses partial unique
+     * backstops instead of a stored sequence number).
+     */
+    private int entrySeq(LedgerEntry entry) {
+        List<LedgerEntry> group = entries.findByTransactionId(entry.getTransactionId());
+        group.sort(java.util.Comparator.comparing(LedgerEntry::getCreatedAt)
+                .thenComparing(LedgerEntry::getId));
+        for (int i = 0; i < group.size(); i++) {
+            if (group.get(i).getId().equals(entry.getId())) {
+                return i;
+            }
+        }
+        return 0;
     }
 
     /** FR-2.7 — MA and FM only (PRD 3.2); requires Idempotency-Key. */
@@ -139,22 +158,11 @@ public class WalletController {
         UUID org = CurrentUser.organizationId();
         var result = withdrawals.withdraw(org, id, req.amount(), req.currency(), key);
         return ResponseEntity.ok(Map.of(
-                "transactionId", result.transactionId().toString(),
+                "transaction_group_id", result.transactionId().toString(),
+                "wallet_id", id.toString(),
                 "amount", result.amount(),
                 "currency", result.currency(),
-                "balanceAfter", result.balanceAfter()));
-    }
-
-    record Cursor(Instant createdAt, UUID id) {
-        static String encode(Instant createdAt, UUID id) {
-            return Base64.getUrlEncoder().encodeToString(
-                    (createdAt + "|" + id).getBytes(StandardCharsets.UTF_8));
-        }
-
-        static Cursor decode(String value) {
-            String raw = new String(Base64.getUrlDecoder().decode(value), StandardCharsets.UTF_8);
-            String[] parts = raw.split("\\|", 2);
-            return new Cursor(Instant.parse(parts[0]), UUID.fromString(parts[1]));
-        }
+                "balance_after", result.balanceAfter(),
+                "created_at", result.createdAt().toString()));
     }
 }

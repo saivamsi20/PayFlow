@@ -1,6 +1,8 @@
 package com.payflow.ledger;
 
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Currency;
 import java.util.HashMap;
@@ -11,7 +13,7 @@ import java.util.UUID;
 /**
  * The single posting path (FR-2.2): the only component that inserts
  * ledger_entries or changes cached_balance. Runs inside the caller's
- * transaction; validation failures throw and roll back.
+ * transaction (mandatory); validation failures throw and roll back.
  */
 @Service
 public class LedgerPostingService {
@@ -21,10 +23,13 @@ public class LedgerPostingService {
 
     private final LedgerEntryRepository entries;
     private final WalletRepository wallets;
+    private final io.micrometer.core.instrument.MeterRegistry meters;
 
-    public LedgerPostingService(LedgerEntryRepository entries, WalletRepository wallets) {
+    public LedgerPostingService(LedgerEntryRepository entries, WalletRepository wallets,
+                                io.micrometer.core.instrument.MeterRegistry meters) {
         this.entries = entries;
         this.wallets = wallets;
+        this.meters = meters;
     }
 
     /**
@@ -48,6 +53,7 @@ public class LedgerPostingService {
     }
 
     /** Posts the transaction; throws IllegalStateException on invariant violation. */
+    @Transactional(propagation = Propagation.MANDATORY)   // FR-2.2/FR-3.9: always inside the caller's unit
     public void post(PostingRequest request) {
         List<Leg> legs = request.legs();
         if (legs == null || legs.size() < 2) {
@@ -90,6 +96,7 @@ public class LedgerPostingService {
         if (signed != 0) {
             throw new IllegalStateException("SUM(CREDIT) - SUM(DEBIT) must be 0");
         }
+        meters.counter("payflow_ledger_postings_total").increment();   // PRD 7.5
 
         UUID organizationId = request.organizationId();
         for (Leg leg : legs) {

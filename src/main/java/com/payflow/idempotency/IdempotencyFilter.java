@@ -42,12 +42,15 @@ public class IdempotencyFilter extends OncePerRequestFilter {
     private final StringRedisTemplate redis;
     private final IdempotencyProperties properties;
     private final ObjectMapper mapper = new ObjectMapper();
+    private final io.micrometer.core.instrument.MeterRegistry meters;
 
     public IdempotencyFilter(Fingerprinter fingerprinter, StringRedisTemplate redis,
-                             IdempotencyProperties properties) {
+                             IdempotencyProperties properties,
+                             io.micrometer.core.instrument.MeterRegistry meters) {
         this.fingerprinter = fingerprinter;
         this.redis = redis;
         this.properties = properties;
+        this.meters = meters;
     }
 
     @Override
@@ -81,17 +84,21 @@ public class IdempotencyFilter extends OncePerRequestFilter {
         IdempotencyRecord existing = tryLookup(redisKey);
         if (existing != null) {
             if (!existing.getFingerprint().equals(fingerprint)) {
+                meters.counter("payflow_idempotency_conflicts_total").increment();   // PRD 7.5
                 throw new ApiProblemException(ErrorCode.IDEMPOTENCY_KEY_REUSED,
                         "Idempotency-Key was already used with a different payload");
             }
             if (existing.getStatus() == IdempotencyRecord.Status.COMPLETED) {
+                meters.counter("payflow_idempotency_replays_total").increment();   // PRD 7.5
                 writeReplay(response, existing);
                 return;
             }
+            meters.counter("payflow_idempotency_conflicts_total").increment();
             throw inProgress();
         }
 
         if (!claim(redisKey, fingerprint)) {
+            meters.counter("payflow_idempotency_conflicts_total").increment();
             throw inProgress();
         }
 
@@ -188,7 +195,7 @@ public class IdempotencyFilter extends OncePerRequestFilter {
                 && (body.contains("WALLET_BUSY") || body.contains("CONCURRENT_MODIFICATION"));
     }
 
-    private static void writeReplay(HttpServletResponse response, IdempotencyRecord record)
+    private void writeReplay(HttpServletResponse response, IdempotencyRecord record)
             throws IOException {
         response.setStatus(record.getResponseStatus());
         response.setHeader(IDEMPOTENT_REPLAYED, "true");
