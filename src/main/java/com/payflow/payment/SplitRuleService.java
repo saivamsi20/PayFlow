@@ -24,17 +24,46 @@ public class SplitRuleService {
     private final SplitRuleRepository splitRules;
     private final WalletRepository wallets;
     private final OrganizationRepository organizations;
+    /** FR-3.3 rule 2: the minimum PLATFORM_FEE share, configurable (payflow.platform-min-fee-bps). */
+    private final int minFeeBps;
 
     public SplitRuleService(SplitRuleRepository splitRules, WalletRepository wallets,
-                            OrganizationRepository organizations) {
+                            OrganizationRepository organizations,
+                            @org.springframework.beans.factory.annotation.Value(
+                                    "${payflow.platform-min-fee-bps:100}") int minFeeBps) {
         this.splitRules = splitRules;
         this.wallets = wallets;
         this.organizations = organizations;
+        this.minFeeBps = minFeeBps;
     }
 
     public record RuleInput(String destinationType, UUID destinationWalletId,
                             UUID subVendorOrganizationId, String ruleType, Integer bps,
                             Long fixedAmount, int ordinal) {
+    }
+
+    /** Contract input (openapi SplitRuleItem): value is bps or fixed amount, no ordinal. */
+    public record WireInput(String destination_type, UUID sub_vendor_organization_id,
+                            String rule_type, Long value) {
+    }
+
+    public record WireReplaceRequest(String currency, List<WireInput> rules) {
+    }
+
+    /** Maps the OpenAPI SplitRuleItem list to the internal rule inputs (ordinal = position). */
+    public List<SplitRule> replaceFromWire(UUID callerOrganizationId, Role callerRole,
+                                           UUID targetOrganizationId, String currency,
+                                           List<WireInput> inputs) {
+        List<RuleInput> mapped = new java.util.ArrayList<>();
+        for (int i = 0; i < inputs.size(); i++) {
+            WireInput wire = inputs.get(i);
+            boolean percentage = "PERCENTAGE".equals(wire.rule_type());
+            mapped.add(new RuleInput(wire.destination_type(), null,
+                    wire.sub_vendor_organization_id(), wire.rule_type(),
+                    percentage ? (wire.value() == null ? null : wire.value().intValue()) : null,
+                    percentage ? null : wire.value(), i + 1));
+        }
+        return replace(callerOrganizationId, callerRole, targetOrganizationId, currency, mapped);
     }
 
     @Transactional
@@ -69,8 +98,8 @@ public class SplitRuleService {
                     if (type != SplitRule.RuleType.PERCENTAGE) {
                         throw invalid("PLATFORM_FEE must be PERCENTAGE", ruleNumber);
                     }
-                    if (in.bps() == null || in.bps() < 100) {
-                        throw invalid("PLATFORM_FEE must be at least 100 bps", ruleNumber);
+                    if (in.bps() == null || in.bps() < minFeeBps) {
+                        throw invalid("PLATFORM_FEE must be at least " + minFeeBps + " bps", ruleNumber);
                     }
                     if (in.destinationWalletId() != null || in.subVendorOrganizationId() != null) {
                         throw invalid("PLATFORM_FEE resolves to the platform wallet", ruleNumber);
@@ -217,6 +246,6 @@ public class SplitRuleService {
     private static ApiProblemException invalid(String reason, int ruleNumber) {
         return new ApiProblemException(ErrorCode.SPLIT_RULES_INVALID,
                 "Split rule set is invalid: " + reason,
-                Map.of("failedRuleNumber", ruleNumber));
+                Map.of("rule_number", ruleNumber));
     }
 }

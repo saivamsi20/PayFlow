@@ -1,11 +1,14 @@
 package com.payflow.tenancy.controller;
 
+import com.payflow.common.web.PageCursor;
 import com.payflow.tenancy.ApiKey;
 import com.payflow.tenancy.ApiKeyRepository;
 import com.payflow.tenancy.ApiKeyService;
 import com.payflow.tenancy.CurrentUser;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -15,16 +18,22 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-/** API key management (FR-1.6, FR-1.8, FR-1.9) — user JWT only, MA and DEV. */
+/**
+ * API key management (FR-1.6, FR-1.8, FR-1.9) — user JWT, PA, MA and DEV
+ * (PRD 3.2 row 1). Responses follow the OpenAPI ApiKey schemas; the
+ * plaintext key appears exactly once, in create and rotate responses.
+ */
 @RestController
 @RequestMapping("/v1/api-keys")
-@PreAuthorize("hasAnyRole('MERCHANT_ADMIN','DEVELOPER')")
+@PreAuthorize("hasAnyRole('PLATFORM_ADMIN','MERCHANT_ADMIN','DEVELOPER')")
 public class ApiKeysController {
 
     private final ApiKeyService apiKeyService;
@@ -49,19 +58,21 @@ public class ApiKeysController {
                     "type must be PUBLISHABLE or SECRET");
         }
         var issued = apiKeyService.create(CurrentUser.organizationId(), type);
-        // The plaintext key appears exactly once in this response (FR-1.6).
-        return ResponseEntity.status(HttpStatus.CREATED).body(Map.of(
-                "id", issued.id().toString(),
-                "type", type.name(),
-                "key", issued.fullKey()));
+        ApiKey row = apiKeys.findById(issued.id()).orElseThrow();
+        Map<String, Object> body = new LinkedHashMap<>(keyView(row));
+        body.put("key", issued.fullKey());   // shown exactly once (FR-1.6)
+        return ResponseEntity.status(HttpStatus.CREATED).body(body);
     }
 
     @PostMapping("/{id}/rotate")
     public ResponseEntity<Map<String, Object>> rotate(@PathVariable UUID id) {
         var issued = apiKeyService.rotate(CurrentUser.organizationId(), id);
-        return ResponseEntity.status(HttpStatus.CREATED).body(Map.of(
-                "id", issued.id().toString(),
-                "key", issued.fullKey()));
+        ApiKey fresh = apiKeys.findById(issued.id()).orElseThrow();
+        Map<String, Object> body = new LinkedHashMap<>(keyView(fresh));
+        body.put("key", issued.fullKey());
+        body.put("rotated_from_id", issued.rotatedFromId().toString());
+        body.put("previous_key_expires_at", issued.previousKeyExpiresAt().toString());
+        return ResponseEntity.status(HttpStatus.CREATED).body(body);
     }
 
     @DeleteMapping("/{id}")
@@ -72,17 +83,35 @@ public class ApiKeysController {
 
     /** Prefix + last4 only; the plaintext key never appears again (FR-1.6). */
     @GetMapping
-    public List<Map<String, Object>> list() {
+    public Map<String, Object> list(@RequestParam(defaultValue = "50") int limit,
+                                    @RequestParam(required = false) String cursor) {
+        Pageable page = PageRequest.of(0, Math.min(Math.max(limit, 1), 200));
+        PageCursor.Cursor c = cursor == null ? null : PageCursor.decode(cursor);
         UUID org = CurrentUser.organizationId();
-        return apiKeys.findByOrganizationIdOrderByCreatedAtDesc(org).stream()
-                .<Map<String, Object>>map(k -> Map.of(
-                        "id", k.getId().toString(),
-                        "type", k.getType().name(),
-                        "keyPrefix", k.getKeyPrefix(),
-                        "last4", k.getLast4(),
-                        "status", k.getStatus().name(),
-                        "expiresAt", String.valueOf(k.getExpiresAt()),
-                        "createdAt", k.getCreatedAt().toString()))
-                .toList();
+        List<ApiKey> rows = apiKeys.pageByOrg(org,
+                c == null ? null : c.createdAt(), c == null ? null : c.id(), page);
+        List<Map<String, Object>> items = rows.stream().map(ApiKeysController::keyView).toList();
+        String next = null;
+        if (rows.size() == Math.min(Math.max(limit, 1), 200)) {
+            ApiKey last = rows.get(rows.size() - 1);
+            next = PageCursor.encode(last.getCreatedAt(), last.getId());
+        }
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("items", items);
+        body.put("next_cursor", next);
+        return body;
+    }
+
+    private static Map<String, Object> keyView(ApiKey k) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("id", k.getId().toString());
+        body.put("type", k.getType().name());
+        body.put("key_prefix", k.getKeyPrefix());
+        body.put("last4", k.getLast4());
+        body.put("status", k.getStatus().name());
+        body.put("expires_at", k.getExpiresAt() == null ? null : k.getExpiresAt().toString());
+        body.put("last_used_at", k.getLastUsedAt() == null ? null : k.getLastUsedAt().toString());
+        body.put("created_at", k.getCreatedAt().toString());
+        return body;
     }
 }
