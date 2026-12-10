@@ -6,6 +6,9 @@ import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import org.hibernate.annotations.JdbcType;
+
+import com.payflow.common.json.PostgresJsonbJdbcType;
 
 import java.time.Instant;
 import java.util.UUID;
@@ -20,8 +23,16 @@ public class WebhookDeliveryLog {
     @Id
     private UUID id;
 
-    @Column(name = "event_id", nullable = false)
+    /** The evt_ id of the outbox payload (FR-5.2), not a uuid column. */
+    @Column(name = "event_id", nullable = false, length = 64)
     private String eventId;
+
+    @Column(name = "event_type", nullable = false, length = 32)
+    private String eventType;
+
+    /** One chain per original delivery + its retries and replays (LLD D5). */
+    @Column(name = "chain_id", nullable = false)
+    private UUID chainId;
 
     @Column(name = "endpoint_id", nullable = false)
     private UUID endpointId;
@@ -33,17 +44,22 @@ public class WebhookDeliveryLog {
     private int attemptNumber;
 
     @Enumerated(EnumType.STRING)
-    @Column(nullable = false)
+    @Column(nullable = false, length = 16)
     private Status status;
 
     @Column(name = "http_status")
     private Integer httpStatus;
 
-    @Column
+    @Column(length = 16)
     private String error;
 
     @Column(name = "duration_ms")
     private Integer durationMs;
+
+    /** Headers sent on this attempt (Content-Type, signature, correlation) — never the secret. */
+    @JdbcType(PostgresJsonbJdbcType.class)
+    @Column(name = "request_headers", columnDefinition = "jsonb")
+    private String requestHeaders;
 
     @Column(name = "next_attempt_at")
     private Instant nextAttemptAt;
@@ -57,12 +73,14 @@ public class WebhookDeliveryLog {
     protected WebhookDeliveryLog() {
     }
 
-    public WebhookDeliveryLog(String eventId, UUID endpointId, UUID organizationId,
-                              int attemptNumber, Status status, Integer httpStatus,
-                              String error, Integer durationMs, Instant nextAttemptAt,
-                              UUID replayedFromId) {
+    public WebhookDeliveryLog(String eventId, String eventType, UUID chainId, UUID endpointId,
+                              UUID organizationId, int attemptNumber, Status status,
+                              Integer httpStatus, String error, Integer durationMs,
+                              String requestHeaders, Instant nextAttemptAt, UUID replayedFromId) {
         this.id = UUID.randomUUID();
         this.eventId = eventId;
+        this.eventType = eventType;
+        this.chainId = chainId;
         this.endpointId = endpointId;
         this.organizationId = organizationId;
         this.attemptNumber = attemptNumber;
@@ -70,6 +88,7 @@ public class WebhookDeliveryLog {
         this.httpStatus = httpStatus;
         this.error = error;
         this.durationMs = durationMs;
+        this.requestHeaders = requestHeaders;
         this.nextAttemptAt = nextAttemptAt;
         this.replayedFromId = replayedFromId;
         this.createdAt = Instant.now();
@@ -81,6 +100,14 @@ public class WebhookDeliveryLog {
 
     public String getEventId() {
         return eventId;
+    }
+
+    public String getEventType() {
+        return eventType;
+    }
+
+    public UUID getChainId() {
+        return chainId;
     }
 
     public UUID getEndpointId() {
@@ -109,6 +136,10 @@ public class WebhookDeliveryLog {
 
     public Integer getDurationMs() {
         return durationMs;
+    }
+
+    public String getRequestHeaders() {
+        return requestHeaders;
     }
 
     public Instant getNextAttemptAt() {
