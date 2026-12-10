@@ -44,7 +44,9 @@ public class ChaosDelayFilter extends OncePerRequestFilter {
         try {
             delayMs = Math.min(Long.parseLong(raw), MAX_DELAY_MS);
         } catch (NumberFormatException e) {
-            throw new IllegalArgumentException("X-PayFlow-Chaos-Delay-Ms must be a number");
+            throw new com.payflow.common.error.ApiProblemException(
+                    com.payflow.common.error.ErrorCode.VALIDATION_FAILED,
+                    "X-PayFlow-Chaos-Delay-Ms must be a number");
         }
         ContentCachingResponseWrapper wrapper = new ContentCachingResponseWrapper(response);
         try {

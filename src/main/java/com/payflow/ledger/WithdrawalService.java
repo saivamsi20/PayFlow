@@ -61,7 +61,7 @@ public class WithdrawalService {
                 if (w.getCachedBalance() < amount) {
                     throw new ApiProblemException(ErrorCode.INSUFFICIENT_BALANCE,
                             "Wallet balance is below the withdrawal amount",
-                            Map.of("shortWalletIds", List.of(w.getId().toString())));
+                            Map.of("short_wallet_ids", List.of(w.getId().toString())));
                 }
                 UUID transactionId = UUID.randomUUID();
                 posting.post(new LedgerPostingService.PostingRequest(
@@ -81,11 +81,12 @@ public class WithdrawalService {
                                 "currency", currency,
                                 "transactionId", transactionId.toString())));
                 return new Result(transactionId, amount, currency,
-                        w.getCachedBalance() - amount);
+                        w.getCachedBalance() - amount, java.time.Instant.now());
             }));
         }
     }
 
-    public record Result(UUID transactionId, long amount, String currency, long balanceAfter) {
+    public record Result(UUID transactionId, long amount, String currency, long balanceAfter,
+                         java.time.Instant createdAt) {
     }
 }

@@ -31,7 +31,7 @@ public class LedgerEntry {
     private UUID organizationId;
 
     @Enumerated(EnumType.STRING)
-    @Column(nullable = false)
+    @Column(nullable = false, length = 6)
     private Direction direction;
 
     @Column(nullable = false)
@@ -43,7 +43,7 @@ public class LedgerEntry {
     @Column(name = "wallet_id")
     private UUID walletId;
 
-    @Column(name = "external_ref")
+    @Column(name = "external_ref", length = 16)
     private String externalRef;
 
     @Column(name = "payment_intent_id")
@@ -52,10 +52,10 @@ public class LedgerEntry {
     @Column(name = "reverses_transaction_id")
     private UUID reversesTransactionId;
 
-    @Column(name = "idempotency_key")
+    @Column(name = "idempotency_key", length = 64)
     private String idempotencyKey;
 
-    @Column
+    @Column(length = 20)
     private String operation;
 
     @Column(name = "created_at", nullable = false)

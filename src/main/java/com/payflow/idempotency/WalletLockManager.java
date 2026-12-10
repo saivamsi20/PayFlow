@@ -24,24 +24,36 @@ public class WalletLockManager {
 
     public static final Duration WAIT = Duration.ofSeconds(2);
     public static final Duration LEASE = Duration.ofSeconds(10);
+    /** FR-4.6 / LLD D7: the whole set must be locked within 4 s (N wallets x 2 s can exceed the 10 s lease). */
+    public static final Duration TOTAL_DEADLINE = Duration.ofSeconds(4);
 
     private final RedissonClient redisson;
+    private final io.micrometer.core.instrument.MeterRegistry meters;
 
-    public WalletLockManager(RedissonClient redisson) {
+    public WalletLockManager(RedissonClient redisson, io.micrometer.core.instrument.MeterRegistry meters) {
         this.redisson = redisson;
+        this.meters = meters;
     }
 
     /** Acquire every lock or throw WALLET_BUSY having released what was taken. */
     public LockedWallets lockAll(List<UUID> walletIds) {
+        // LLD §7.2: order by the canonical string, not UUID.compareTo — the
+        // JVM's signed 64-bit comparison disagrees with PostgreSQL's byte
+        // order, and the app locks wallets while its transactions row-lock
+        // them. Deadline budget (FR-4.6 / LLD D7): 4 s across the whole set.
         List<UUID> ordered = walletIds.stream().distinct()
-                .sorted(Comparator.naturalOrder())
+                .sorted(Comparator.comparing(UUID::toString))
                 .toList();
+        long start = System.nanoTime();
+        long deadline = start + TOTAL_DEADLINE.toNanos();
         List<RLock> acquired = new java.util.ArrayList<>(ordered.size());
         for (UUID walletId : ordered) {
             RLock lock = redisson.getLock("lock:wallet:" + walletId);
+            long waitMs = Math.min(WAIT.toMillis(),
+                    Math.max(1, (deadline - System.nanoTime()) / 1_000_000));
             boolean got;
             try {
-                got = lock.tryLock(WAIT.toMillis(), LEASE.toMillis(), TimeUnit.MILLISECONDS);
+                got = lock.tryLock(waitMs, LEASE.toMillis(), TimeUnit.MILLISECONDS);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 releaseAll(acquired);
@@ -54,11 +66,13 @@ public class WalletLockManager {
             if (!got) {
                 releaseAll(acquired);
                 throw new ApiProblemException(ErrorCode.WALLET_BUSY,
-                        "Wallet lock not acquired within 2 s",
+                        "Wallet lock not acquired within " + waitMs + " ms",
                         Map.of("Retry-After", "1"));
             }
             acquired.add(lock);
         }
+        meters.timer("payflow_wallet_lock_wait_seconds")   // PRD 7.5
+                .record(System.nanoTime() - start, java.util.concurrent.TimeUnit.NANOSECONDS);
         return new LockedWallets(acquired);
     }
 

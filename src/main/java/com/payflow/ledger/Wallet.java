@@ -31,7 +31,7 @@ public class Wallet {
     private UUID organizationId;
 
     @Enumerated(EnumType.STRING)
-    @Column(nullable = false)
+    @Column(nullable = false, length = 14)
     private WalletType type;
 
     @Column(nullable = false, length = 3)
