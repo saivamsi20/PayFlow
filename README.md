@@ -53,6 +53,12 @@ Kafka and `outbox_relay`. Prometheus metrics on `/actuator/prometheus`.
 9. `POST /v1/wallets/{id}/withdrawals` — locked, idempotent payout from
    AVAILABLE only.
 
+With `payflow.chaos.enabled=true` the dashboard toolbar can send duplicate
+creates with one shared key (exactly one PaymentIntent appears), delay
+responses past the client abort (`X-PayFlow-Chaos-Delay-Ms: 3000`), and flip
+an endpoint to FAIL_500 — retries then run on the divided schedule
+(1s/5s/30s/120s, full chain in ~156s) with SIMULATED_500 log rows.
+
 ## Password reset (FR-1.6) — forgot-password walkthrough
 
 1. `/login` → **Forgot password?** → enter email → `POST /v1/auth/forgot-password`
