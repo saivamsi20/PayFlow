@@ -11,6 +11,7 @@ import com.payflow.ledger.Wallet;
 import com.payflow.ledger.WalletRepository;
 import com.payflow.outbox.OutboxEventRepository;
 import com.payflow.outbox.OutboxService;
+import com.payflow.tenancy.OrganizationRepository;
 import org.slf4j.MDC;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -45,6 +46,7 @@ public class PaymentIntentService {
     private final OptimisticRetryExecutor retry;
     private final TransactionTemplate tx;
     private final com.payflow.outbox.OutboxEventRepository outboxEvents;
+    private final OrganizationRepository organizations;
 
     public PaymentIntentService(PaymentIntentRepository intents,
                                 SplitRuleRepository splitRules,
@@ -55,6 +57,7 @@ public class PaymentIntentService {
                                 OutboxEventRepository outboxEvents,
                                 WalletLockManager lockManager,
                                 OptimisticRetryExecutor retry,
+                                OrganizationRepository organizations,
                                 PlatformTransactionManager transactionManager) {
         this.intents = intents;
         this.splitRules = splitRules;
@@ -67,6 +70,7 @@ public class PaymentIntentService {
         this.tx = new TransactionTemplate(transactionManager);
         this.tx.setTimeout(5);   // FR-4.8
         this.outboxEvents = outboxEvents;
+        this.organizations = organizations;
     }
 
     // ---------------------------------------------------------------- create
@@ -109,7 +113,7 @@ public class PaymentIntentService {
 
     public PaymentIntent authorize(UUID organizationId, UUID intentId,
                                    String paymentMethodToken, String idempotencyKey) {
-        return retry.execute(() -> tx.execute(status -> {
+        AuthorizeOutcome outcome = retry.execute(() -> tx.execute(status -> {
             PaymentIntent intent = load(organizationId, intentId);
             MDC.put("paymentIntentId", intent.getId().toString());
             if (intent.getState() != PaymentIntent.State.CREATED) {
@@ -122,21 +126,34 @@ public class PaymentIntentService {
                     outbox.append(OutboxService.PAYMENT_INTENT_AUTHORIZED, intent.getId(),
                             organizationId, com.payflow.common.json.Json.write(Map.of(
                                     "paymentIntentId", intent.getId().toString())));
-                    return intent;
+                    return new AuthorizeOutcome(intent, false);
                 }
                 case "pm_test_decline" -> {
+                    // FR-3.2: CREATED -> FAILED plus payment_intent.failed are
+                    // committed first. The 402 is raised after this transaction
+                    // returns, so the rollback never undoes the FAILED state or
+                    // the event (LLD transition table, row "fail").
                     intent.transitionTo(PaymentIntent.State.FAILED);
                     intents.save(intent);
                     outbox.append(OutboxService.PAYMENT_INTENT_FAILED, intent.getId(),
                             organizationId, com.payflow.common.json.Json.write(Map.of(
                                     "paymentIntentId", intent.getId().toString())));
-                    throw new ApiProblemException(ErrorCode.PAYMENT_DECLINED,
-                            "The built-in test authorizer declined this payment");
+                    return new AuthorizeOutcome(intent, true);
                 }
                 default -> throw new ApiProblemException(ErrorCode.VALIDATION_FAILED,
                         "payment_method_token must be pm_test_approve or pm_test_decline");
             }
         }));
+        if (outcome.declined()) {
+            throw new ApiProblemException(ErrorCode.PAYMENT_DECLINED,
+                    "The built-in test authorizer declined this payment",
+                    Map.of("payment_intent_id", outcome.intent().getId().toString()));
+        }
+        return outcome.intent();
+    }
+
+    /** What the authorize transaction committed; a decline is answered after commit. */
+    private record AuthorizeOutcome(PaymentIntent intent, boolean declined) {
     }
 
     // ---------------------------------------------------------------- capture
@@ -148,12 +165,12 @@ public class PaymentIntentService {
             throw invalidState(intent);
         }
         SplitSnapshot snapshot = SplitSnapshot.fromJson(intent.getSplitSnapshot());
-        SplitSnapshot.ComputedSplit split = snapshot.compute(intent.getAmount());
+        // FR-3.3 rule 2: the PLATFORM_FEE leg names no wallet in the snapshot; it
+        // is routed to the platform fee wallet here, before any wallet is locked.
+        SplitSnapshot.ComputedSplit split = snapshot.compute(intent.getAmount())
+                .resolvePlatformFee(platformFeeWallet(intent.getCurrency()).getId());
 
-        List<UUID> touchedWallets = split.legs().stream()
-                .map(SplitSnapshot.ComputedLeg::walletId)
-                .distinct()
-                .toList();
+        List<UUID> touchedWallets = split.walletIds();
 
         try (WalletLockManager.LockedWallets ignored = lockManager.lockAll(touchedWallets)) {
             return retry.execute(() -> tx.execute(status -> {
@@ -283,7 +300,7 @@ public class PaymentIntentService {
         if (!shortWallets.isEmpty()) {
             throw new ApiProblemException(ErrorCode.INSUFFICIENT_BALANCE,
                     "Refund blocked: reversal wallet balance below the reversal amount",
-                    Map.of("shortWalletIds", shortWallets));
+                    Map.of("short_wallet_ids", shortWallets));
         }
 
         try (WalletLockManager.LockedWallets ignored =
@@ -293,6 +310,22 @@ public class PaymentIntentService {
                 if (current.getState() != PaymentIntent.State.CAPTURED
                         && current.getState() != PaymentIntent.State.SETTLED) {
                     throw invalidState(current);
+                }
+                // E11 race guard: balances are re-checked inside the locks, so a
+                // concurrent withdrawal cannot turn the reversal into a CHECK
+                // violation (500); it answers 422 INSUFFICIENT_BALANCE.
+                List<String> stillShort = new ArrayList<>();
+                for (Map.Entry<UUID, Long> e : debits.entrySet()) {
+                    Wallet w = wallets.findById(e.getKey())
+                            .orElseThrow(() -> new IllegalStateException("Reversal wallet missing"));
+                    if (w.getCachedBalance() < e.getValue()) {
+                        stillShort.add(w.getId().toString());
+                    }
+                }
+                if (!stillShort.isEmpty()) {
+                    throw new ApiProblemException(ErrorCode.INSUFFICIENT_BALANCE,
+                            "Refund blocked: reversal wallet balance below the reversal amount",
+                            Map.of("short_wallet_ids", stillShort));
                 }
                 UUID transactionId = UUID.randomUUID();
                 List<LedgerPostingService.Leg> legs = new ArrayList<>();
@@ -323,47 +356,99 @@ public class PaymentIntentService {
     public Map<String, Object> detail(UUID organizationId, UUID intentId,
                                       boolean includeLedger) {
         PaymentIntent intent = load(organizationId, intentId);
-        Map<String, Object> body = new HashMap<>();
-        body.put("id", intent.getId().toString());
-        body.put("amount", intent.getAmount());
-        body.put("currency", intent.getCurrency());
-        body.put("state", intent.getState().name());
-        body.put("merchantReference", intent.getMerchantReference());
-        body.put("splitSnapshot", com.payflow.common.json.Json.read(
-                intent.getSplitSnapshot(), SplitSnapshot.class).legs());
-        body.put("createdAt", intent.getCreatedAt().toString());
-
-        // State history derives from outbox events (FR-3.8; no new entity).
-        body.put("history", outboxHistory(intent.getId()));
+        Map<String, Object> body = new HashMap<>(view(intent, historyOf(intent.getId())));
         if (includeLedger) {
             List<Map<String, Object>> entries = ledgerEntries
                     .findByPaymentIntentIdOrderByCreatedAtAscIdAsc(intent.getId()).stream()
                     .<Map<String, Object>>map(e -> Map.of(
-                            "transactionId", e.getTransactionId().toString(),
-                            "direction", e.getDirection().name(),
+                            "transaction_group_id", e.getTransactionId().toString(),
+                            "entry_type", e.getDirection().name(),
                             "amount", e.getAmount(),
                             "walletId", e.getWalletId() == null ? "" : e.getWalletId().toString(),
                             "externalRef", e.getExternalRef() == null ? "" : e.getExternalRef(),
-                            "createdAt", e.getCreatedAt().toString()))
+                            "created_at", e.getCreatedAt().toString()))
                     .toList();
             body.put("ledgerEntries", entries);
         }
         return body;
     }
 
-    private List<Map<String, Object>> outboxHistory(UUID intentId) {
+    /** Outbox events of one intent, chronological (FR-3.8 state history). */
+    public List<StateHistory.Event> historyOf(UUID intentId) {
         return outboxEvents.findByAggregateIdOrderByCreatedAtAsc(intentId).stream()
-                .<Map<String, Object>>map(e -> Map.of(
-                        "eventType", e.getEventType(),
-                        "correlationId", e.getCorrelationId() == null
-                                ? "" : e.getCorrelationId(),
-                        "createdAt", e.getCreatedAt().toString()))
+                .map(e -> new StateHistory.Event(e.getEventType(), e.getCreatedAt()))
                 .toList();
+    }
+
+    /** Outbox events for a page of intents in one query, grouped by intent. */
+    public Map<UUID, List<StateHistory.Event>> historyOfAll(List<PaymentIntent> intents) {
+        Map<UUID, List<StateHistory.Event>> byIntent = new HashMap<>();
+        if (intents.isEmpty()) {
+            return byIntent;
+        }
+        outboxEvents.findByAggregateIdInOrderByCreatedAtAscIdAsc(
+                        intents.stream().map(PaymentIntent::getId).toList())
+                .forEach(e -> byIntent.computeIfAbsent(e.getAggregateId(), k -> new ArrayList<>())
+                        .add(new StateHistory.Event(e.getEventType(), e.getCreatedAt())));
+        return byIntent;
+    }
+
+    /** OpenAPI PaymentIntent object (FR-3.8): snake_case members, legs and history. */
+    public Map<String, Object> view(PaymentIntent intent, List<StateHistory.Event> events) {
+        SplitSnapshot snapshot = SplitSnapshot.fromJson(intent.getSplitSnapshot());
+        UUID platformFeeWalletId = null;
+        try {
+            platformFeeWalletId = platformFeeWallet(intent.getCurrency()).getId();
+        } catch (IllegalStateException unresolved) {
+            // no platform wallet seeded: legs keep the snapshot value (null)
+        }
+        UUID feeWalletId = platformFeeWalletId;
+        Map<String, Object> body = new HashMap<>();
+        body.put("id", intent.getId().toString());
+        body.put("organization_id", intent.getOrganizationId().toString());
+        body.put("amount", intent.getAmount());
+        body.put("currency", intent.getCurrency());
+        body.put("state", intent.getState().name());
+        body.put("merchant_reference", intent.getMerchantReference());
+        body.put("split_snapshot", snapshot.legs().stream()
+                .<Map<String, Object>>map(leg -> {
+                    String walletId = leg.destinationWalletId() != null
+                            ? leg.destinationWalletId().toString()
+                            : ("PLATFORM_FEE".equals(leg.destinationType()) && feeWalletId != null
+                            ? feeWalletId.toString() : null);
+                    Map<String, Object> legBody = new HashMap<>();
+                    legBody.put("rule_id", leg.ruleId() == null ? null : leg.ruleId().toString());
+                    legBody.put("destination_wallet_id", walletId);
+                    legBody.put("destination_type", leg.destinationType());
+                    legBody.put("rule_type", leg.ruleType());
+                    legBody.put("value", "FIXED".equals(leg.ruleType())
+                            ? leg.fixedAmount() : leg.bps());
+                    return legBody;
+                })
+                .toList());
+        body.put("state_history", StateHistory.of(events));
+        body.put("created_at", intent.getCreatedAt().toString());
+        body.put("updated_at", intent.getUpdatedAt().toString());
+        return body;
     }
 
     public List<PaymentIntent> list(UUID organizationId, PaymentIntent.State state, int limit) {
         Pageable page = PageRequest.of(0, Math.min(Math.max(limit, 1), 200));
         return intents.pageByOrg(organizationId, state, page);
+    }
+
+    /** FR-3.8: keyset page for the caller's organization. */
+    public List<PaymentIntent> pageForOrg(UUID organizationId, PaymentIntent.State state,
+                                          java.time.Instant cursorCreatedAt, UUID cursorId,
+                                          Pageable page) {
+        return intents.pageByOrgKeyset(organizationId, state, cursorCreatedAt, cursorId, page);
+    }
+
+    /** PRD 3.2: PLATFORM_ADMIN reads across organizations, optionally filtered. */
+    public List<PaymentIntent> pageForAdmin(UUID organizationFilter, PaymentIntent.State state,
+                                            java.time.Instant cursorCreatedAt, UUID cursorId,
+                                            Pageable page) {
+        return intents.pageForAdmin(organizationFilter, state, cursorCreatedAt, cursorId, page);
     }
 
     // --------------------------------------------------------------- helpers
@@ -377,6 +462,23 @@ public class PaymentIntentService {
         return wallets.findByOrganizationIdAndTypeAndCurrency(organizationId, type, currency)
                 .orElseThrow(() -> new IllegalStateException(
                         "Missing " + type + " wallet in " + currency));
+    }
+
+    /**
+     * The PLATFORM_FEE rule carries no destination wallet (split_rules_dest_wallet);
+     * its leg goes to the platform organization's PLATFORM_FEE wallet of the
+     * intent's currency at capture time (FR-3.3 rule 2). The platform
+     * organization is the one seeded with kind = PLATFORM (FR-1.2); anything
+     * else is a misconfiguration and fails before any lock is taken.
+     */
+    private Wallet platformFeeWallet(String currency) {
+        UUID platformOrgId = organizations.findPlatformOrganizationId()
+                .orElseThrow(() -> new IllegalStateException(
+                        "No PLATFORM organization; the bootstrap did not run"));
+        return wallets.findByOrganizationIdAndTypeAndCurrency(platformOrgId,
+                        Wallet.WalletType.PLATFORM_FEE, currency)
+                .orElseThrow(() -> new IllegalStateException(
+                        "No PLATFORM_FEE wallet for the platform organization in " + currency));
     }
 
     private static ApiProblemException invalidState(PaymentIntent intent) {
