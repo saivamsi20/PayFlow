@@ -64,7 +64,7 @@ class ErrorContractHttpIT extends IntegrationTestBase {
     void malformedJsonBodyIs400ProblemJson() {
         var created = onboarding.onboard("Acme BadJson", "acme-badjson@example.com",
                 "merchant-password-12", null);
-        var secretKey = apiKeys.create(created,
+        var secretKey = apiKeys.create(created.organizationId(),
                 com.payflow.tenancy.ApiKey.Type.SECRET).fullKey();
         // Authentication runs before the DispatcherServlet (PRD 7.6), so an
         // unauthenticated request gets 401 before any body parsing. A valid
