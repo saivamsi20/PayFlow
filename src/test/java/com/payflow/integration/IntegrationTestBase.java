@@ -7,32 +7,38 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.kafka.KafkaContainer;
 import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.utility.DockerImageName;
 
 /**
  * Base for Testcontainers integration tests (PRD 7.7): real PostgreSQL,
  * Redis and Kafka — no mocks. Runs via `mvn verify` (failsafe) in Docker
  * environments and CI.
+ *
+ * Singleton container pattern (Testcontainers docs): the containers are
+ * started once in a static initializer and stay up for the whole JVM.
+ * They must NOT use @Testcontainers/@Container — that stops them after
+ * each test class, and the cached Spring context of the next class would
+ * then dial the previous (dead) mapped ports.
  */
-@Testcontainers
 @Tag("integration")
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 public abstract class IntegrationTestBase {
 
-    @Container
     static final PostgreSQLContainer<?> POSTGRES =
             new PostgreSQLContainer<>(DockerImageName.parse("postgres:16"))
                     .withDatabaseName("payflow");
 
-    @Container
     static final GenericContainer<?> REDIS =
             new GenericContainer<>(DockerImageName.parse("redis:7")).withExposedPorts(6379);
 
-    @Container
     static final KafkaContainer KAFKA =
             new KafkaContainer(DockerImageName.parse("apache/kafka:3.8.0"));
+
+    static {
+        POSTGRES.start();
+        REDIS.start();
+        KAFKA.start();
+    }
 
     @DynamicPropertySource
     static void props(DynamicPropertyRegistry registry) {

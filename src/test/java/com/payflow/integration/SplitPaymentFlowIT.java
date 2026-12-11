@@ -88,9 +88,11 @@ class SplitPaymentFlowIT extends IntegrationTestBase {
         List<LedgerEntry> all = ledger
                 .findByPaymentIntentIdOrderByCreatedAtAscIdAsc(intent.getId());
         assertThat(all.stream().mapToLong(LedgerEntry::signedAmount).sum()).isZero();
-        // original capture rows untouched
+        // rows without a reversal marker: 4 capture legs + 2 settle legs
+        // (escrow debit + available credit); the refund rows all reference
+        // the capture transaction via reverses_transaction_id
         assertThat(all.stream().filter(e -> e.getReversesTransactionId() == null).count())
-                .isEqualTo(4);
+                .isEqualTo(6);
     }
 
     @Test
@@ -143,6 +145,8 @@ class SplitPaymentFlowIT extends IntegrationTestBase {
                 .hasMessageContaining("CAPTURED");
         List<LedgerEntry> legs = ledger
                 .findByPaymentIntentIdOrderByCreatedAtAscIdAsc(intent.getId());
-        assertThat(legs).hasSize(4);
+        // default rule set (PLATFORM_FEE 200 bps + ESCROW 9800 bps) makes
+        // 3 capture legs: external payer debit + fee credit + escrow credit
+        assertThat(legs).hasSize(3);
     }
 }
