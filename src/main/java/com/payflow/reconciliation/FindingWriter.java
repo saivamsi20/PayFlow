@@ -2,6 +2,7 @@ package com.payflow.reconciliation;
 
 import org.springframework.batch.core.configuration.annotation.StepScope;
 import org.springframework.batch.core.StepExecution;
+import org.springframework.batch.core.StepExecutionListener;
 import org.springframework.batch.item.Chunk;
 import org.springframework.batch.item.ItemWriter;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
@@ -17,13 +18,23 @@ import java.util.UUID;
  */
 @Component
 @StepScope
-public class FindingWriter implements ItemWriter<ReconciliationFinding> {
+public class FindingWriter implements ItemWriter<ReconciliationFinding>,
+        StepExecutionListener {
 
     private final NamedParameterJdbcTemplate jdbc;
-    private final StepExecution stepExecution;
+    private StepExecution stepExecution;
 
-    public FindingWriter(NamedParameterJdbcTemplate jdbc, StepExecution stepExecution) {
+    public FindingWriter(NamedParameterJdbcTemplate jdbc) {
         this.jdbc = jdbc;
+    }
+
+    /**
+     * Spring Batch 5 cannot autowire a StepExecution into a bean constructor;
+     * the only supported access is through StepExecutionListener (or SpEL).
+     * The writer is registered as a step listener on both steps.
+     */
+    @Override
+    public void beforeStep(StepExecution stepExecution) {
         this.stepExecution = stepExecution;
     }
 

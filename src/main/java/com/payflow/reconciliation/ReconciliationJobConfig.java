@@ -77,6 +77,9 @@ public class ReconciliationJobConfig {
                 .reader(walletRowReader)
                 .processor(processor)
                 .writer(writer)
+                // FindingWriter reads the StepExecution in beforeStep (Spring
+                // Batch 5 has no bean of that type to autowire).
+                .listener(writer)
                 .build();
     }
 
@@ -90,6 +93,7 @@ public class ReconciliationJobConfig {
                 .reader(transactionRowReader)
                 .processor(this::toTransactionFinding)
                 .writer(writer)
+                .listener(writer)
                 .build();
     }
 
