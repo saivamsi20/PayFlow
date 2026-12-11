@@ -23,7 +23,7 @@
     <bucket4j.version>8.10.1</bucket4j.version>
     <jjwt.version>0.12.6</jjwt.version>
     <archunit.version>1.3.0</archunit.version>
-    <testcontainers.version>1.20.4</testcontainers.version>
+    <testcontainers.version>1.21.4</testcontainers.version>
   </properties>
 
   <dependencies>
