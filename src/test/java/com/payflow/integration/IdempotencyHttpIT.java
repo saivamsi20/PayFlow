@@ -58,22 +58,26 @@ class IdempotencyHttpIT extends IntegrationTestBase {
         Org org = onboardWithKey("Acme Idem", "acme-idem@example.com");
         String key = "idem-http-" + UUID.randomUUID().toString().substring(0, 20);
         String body = "{\"amount\":100000,\"currency\":\"INR\"}";
+        // FR-4.1: the key rides in the header; without it the filter answers
+        // 400 IDEMPOTENCY_KEY_REQUIRED before the controller runs.
+        HttpHeaders headers = auth(org.secretKey);
+        headers.set("Idempotency-Key", key);
 
         ResponseEntity<String> first = rest.exchange("/v1/payment-intents", HttpMethod.POST,
-                new HttpEntity<>(body, auth(org.secretKey)), String.class);
+                new HttpEntity<>(body, headers), String.class);
         assertThat(first.getStatusCode().value()).isEqualTo(201);
         assertThat(first.getHeaders().getFirst("Idempotent-Replayed")).isNull();
 
         ResponseEntity<String> duplicate = rest.exchange("/v1/payment-intents", HttpMethod.POST,
-                new HttpEntity<>(body, auth(org.secretKey)), String.class);
+                new HttpEntity<>(body, headers), String.class);
         assertThat(duplicate.getStatusCode().value()).isEqualTo(201);
         assertThat(duplicate.getHeaders().getFirst("Idempotent-Replayed")).isEqualTo("true");
         assertThat(duplicate.getBody()).isEqualTo(first.getBody());
 
         // different payload with the same key -> 422 IDEMPOTENCY_KEY_REUSED
         ResponseEntity<String> reused = rest.exchange("/v1/payment-intents", HttpMethod.POST,
-                new HttpEntity<>("{\"amount\":250000,\"currency\":\"INR\"}",
-                        auth(org.secretKey)), String.class);
+                new HttpEntity<>("{\"amount\":250000,\"currency\":\"INR\"}", headers),
+                String.class);
         assertThat(reused.getStatusCode().value()).isEqualTo(422);
         assertThat(reused.getBody()).contains("IDEMPOTENCY_KEY_REUSED");
     }
@@ -107,7 +111,8 @@ class IdempotencyHttpIT extends IntegrationTestBase {
         authHeaders.set("Idempotency-Key", authorizeKey);
         ResponseEntity<String> authorized = rest.exchange(
                 "/v1/payment-intents/" + intentId + "/authorize", HttpMethod.POST,
-                new HttpEntity<>("{\"paymentMethodToken\":\"pm_test_approve\"}", authHeaders),
+                // SNAKE_CASE wire contract (PRD 7.6): the field is payment_method_token
+                new HttpEntity<>("{\"payment_method_token\":\"pm_test_approve\"}", authHeaders),
                 String.class);
         assertThat(authorized.getStatusCode().value()).isEqualTo(200);
 
@@ -163,7 +168,8 @@ class IdempotencyHttpIT extends IntegrationTestBase {
                 "idem-dec2-" + UUID.randomUUID().toString().substring(0, 20));
         ResponseEntity<String> declined = rest.exchange(
                 "/v1/payment-intents/" + intentId + "/authorize", HttpMethod.POST,
-                new HttpEntity<>("{\"paymentMethodToken\":\"pm_test_decline\"}", declineHeaders),
+                // SNAKE_CASE wire contract (PRD 7.6): the field is payment_method_token
+                new HttpEntity<>("{\"payment_method_token\":\"pm_test_decline\"}", declineHeaders),
                 String.class);
         assertThat(declined.getStatusCode().value()).isEqualTo(402);
         assertThat(declined.getBody()).contains("PAYMENT_DECLINED");

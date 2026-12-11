@@ -62,18 +62,26 @@ class ErrorContractHttpIT extends IntegrationTestBase {
 
     @Test
     void malformedJsonBodyIs400ProblemJson() {
-        var org = onboarding.onboard("Acme BadJson", "acme-badjson@example.com",
-                "merchant-password-12", null).organizationId();
+        var created = onboarding.onboard("Acme BadJson", "acme-badjson@example.com",
+                "merchant-password-12", null);
+        var secretKey = apiKeys.create(created,
+                com.payflow.tenancy.ApiKey.Type.SECRET).fullKey();
+        // Authentication runs before the DispatcherServlet (PRD 7.6), so an
+        // unauthenticated request gets 401 before any body parsing. A valid
+        // credential is required to reach the malformed-body rejection.
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
+        headers.setBearerAuth(secretKey);
         headers.set("Idempotency-Key", "idem-badjson-" + UUID.randomUUID().toString().substring(0, 20));
         ResponseEntity<String> response = rest.exchange("/v1/payment-intents", HttpMethod.POST,
                 new HttpEntity<>("{\"amount\": 100000, ", headers), String.class);
         assertProblem(response, 400, "VALIDATION_FAILED");
     }
 
+    // PRD 3.2: DEVELOPER may capture payments, so an unknown intent surfaces
+    // the 404 NOT_FOUND problem+json contract through the JWT auth path.
     @Test
-    void developerJwtCannotCaptureAndGets403ProblemJson() {
+    void developerJwtCaptureOnUnknownIntentIs404ProblemJson() {
         var created = onboarding.onboard("Acme Dev403", "acme-dev403@example.com",
                 "merchant-password-12", null);
         var user = users.findByEmailIgnoreCase("acme-dev403@example.com").orElseThrow();
@@ -86,7 +94,7 @@ class ErrorContractHttpIT extends IntegrationTestBase {
         ResponseEntity<String> response = rest.exchange(
                 "/v1/payment-intents/" + UUID.randomUUID() + "/capture", HttpMethod.POST,
                 new HttpEntity<>("{}", headers), String.class);
-        assertProblem(response, 403, "FORBIDDEN");
+        assertProblem(response, 404, "NOT_FOUND");
     }
 
     @Test
@@ -111,6 +119,9 @@ class ErrorContractHttpIT extends IntegrationTestBase {
         var key = apiKeys.create(created, com.payflow.tenancy.ApiKey.Type.PUBLISHABLE).fullKey();
         HttpHeaders headers = new HttpHeaders();
         headers.setBearerAuth(key);
+        // FR-4.1: the IdempotencyFilter rejects any mutating request without a
+        // valid key (400) before method security gets to answer 403.
+        headers.set("Idempotency-Key", "idem-pk403-" + UUID.randomUUID().toString().substring(0, 20));
         ResponseEntity<String> response = rest.exchange(
                 "/v1/payment-intents/" + UUID.randomUUID() + "/capture", HttpMethod.POST,
                 new HttpEntity<>("{}", headers), String.class);
@@ -124,6 +135,9 @@ class ErrorContractHttpIT extends IntegrationTestBase {
         var user = users.findByEmailIgnoreCase("acme-devsettle@example.com").orElseThrow();
         HttpHeaders headers = new HttpHeaders();
         headers.setBearerAuth(jwt.issue(user.getId(), created.organizationId(), "DEVELOPER"));
+        // FR-4.1: without a valid Idempotency-Key the filter answers 400
+        // before method security can deny the DEVELOPER role with 403.
+        headers.set("Idempotency-Key", "idem-devset-" + UUID.randomUUID().toString().substring(0, 20));
         ResponseEntity<String> response = rest.exchange(
                 "/v1/payment-intents/" + UUID.randomUUID() + "/settle", HttpMethod.POST,
                 new HttpEntity<>("{}", headers), String.class);
@@ -135,6 +149,10 @@ class ErrorContractHttpIT extends IntegrationTestBase {
         var login = authService.login("admin@payflow.test", "bootstrap-admin-password");
         HttpHeaders captureHeaders = new HttpHeaders();
         captureHeaders.setBearerAuth(login.accessToken());
+        // FR-4.1: a missing Idempotency-Key is a 400 from the filter and
+        // would mask the PLATFORM_ADMIN capture denial (403, PRD 3.2).
+        captureHeaders.set("Idempotency-Key",
+                "idem-pa403-" + UUID.randomUUID().toString().substring(0, 20));
         ResponseEntity<String> capture = rest.exchange(
                 "/v1/payment-intents/" + UUID.randomUUID() + "/capture", HttpMethod.POST,
                 new HttpEntity<>("{}", captureHeaders), String.class);

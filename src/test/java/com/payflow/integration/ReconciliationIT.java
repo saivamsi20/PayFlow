@@ -37,11 +37,19 @@ class ReconciliationIT extends IntegrationTestBase {
                 "INSERT INTO wallets (organization_id, type, currency, cached_balance) "
                         + "VALUES (?, 'ESCROW', 'INR', 5000) RETURNING id",
                 (rs, i) -> UUID.fromString(rs.getString(1)), org);
-        // legitimate ledger sum of 4000 vs cached 5000 -> mismatch of 1000
+        // legitimate ledger sum of 4000 vs cached 5000 -> mismatch of 1000.
+        // FR-2.4: every transaction must post balanced legs, so the offsetting
+        // DEBIT goes to a second wallet; both rows land in one statement
+        // because the deferred zero-sum trigger re-checks at commit.
         UUID txn = UUID.randomUUID();
+        UUID offsetWallet = jdbc.queryForObject(
+                "INSERT INTO wallets (organization_id, type, currency, cached_balance) "
+                        + "VALUES (?, 'AVAILABLE', 'INR', 0) RETURNING id",
+                (rs, i) -> UUID.fromString(rs.getString(1)), org);
         jdbc.update("INSERT INTO ledger_entries (transaction_id, organization_id, direction, "
-                        + "amount, currency, wallet_id) VALUES (?, ?, 'CREDIT', 4000, 'INR', ?)",
-                txn, org, wallet);
+                        + "amount, currency, wallet_id) VALUES "
+                        + "(?, ?, 'CREDIT', 4000, 'INR', ?), (?, ?, 'DEBIT', 4000, 'INR', ?)",
+                txn, org, wallet, txn, org, offsetWallet);
 
         var execution = scheduler.launch();
 

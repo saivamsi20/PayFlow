@@ -98,7 +98,13 @@ public class WebhookDeliveryListener {
                 continue;
             }
             Task task = new Task(eventId, eventType, organizationId, message,
-                    UUID.randomUUID(), 1, null, correlationId);
+                    UUID.randomUUID(), 1, null,
+                    // PRD 7.6 (Correlation): outbound webhook requests carry a
+                    // non-blank X-Correlation-ID; events created outside an HTTP
+                    // request have none, so the chain generates one UUIDv4 that
+                    // every attempt (including retries) reuses.
+                    correlationId == null || correlationId.isBlank()
+                            ? UUID.randomUUID().toString() : correlationId);
             // First attempts for one intent keep order via the partition
             // key; per-endpoint attempts run on virtual threads (FR-5.5).
             attempts.add(virtualThreads.submit(() -> runAttempt(task, endpoint.getId())));
