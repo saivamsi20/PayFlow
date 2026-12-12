@@ -2,12 +2,16 @@ package com.payflow.integration;
 
 import com.payflow.idempotency.OptimisticRetryExecutor;
 import com.payflow.idempotency.WalletLockManager;
+import com.payflow.ledger.LedgerEntry;
+import com.payflow.ledger.LedgerPostingService;
 import com.payflow.ledger.WalletRepository;
 import com.payflow.ledger.WithdrawalService;
 import com.payflow.tenancy.OnboardingService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.List;
 import java.util.UUID;
@@ -32,11 +36,29 @@ class WithdrawalConcurrencyIT extends IntegrationTestBase {
     @Autowired WalletLockManager lockManager;
     @Autowired OptimisticRetryExecutor retry;
     @Autowired JdbcTemplate jdbc;
+    @Autowired LedgerPostingService posting;
+    @Autowired PlatformTransactionManager transactionManager;
 
+    /**
+     * Seeds the AVAILABLE wallet through the real posting path (FR-2.2):
+     * an EXTERNAL_PAYER leg funds the wallet, so cached_balance and the
+     * ledger sum stay equal (FR-2.5). A raw cached_balance UPDATE would
+     * break that invariant and the reconciliation job would flag the
+     * wallet as BALANCE_MISMATCH during ReconciliationIT (FR-6).
+     */
     private UUID seedAvailable(UUID org, long amount) {
         UUID available = wallets.findByOrganizationIdAndTypeAndCurrency(
                 org, com.payflow.ledger.Wallet.WalletType.AVAILABLE, "INR").orElseThrow().getId();
-        jdbc.update("UPDATE wallets SET cached_balance = ? WHERE id = ?", amount, available);
+        new TransactionTemplate(transactionManager).executeWithoutResult(status ->
+                posting.post(new LedgerPostingService.PostingRequest(
+                        UUID.randomUUID(), org, "INR", null, null,
+                        "seed-" + UUID.randomUUID(), "CAPTURE",
+                        List.of(
+                                LedgerPostingService.Leg.of(available,
+                                        LedgerEntry.Direction.CREDIT, amount),
+                                LedgerPostingService.Leg.external(
+                                        LedgerPostingService.EXTERNAL_PAYER,
+                                        LedgerEntry.Direction.DEBIT, amount)))));
         return available;
     }
 

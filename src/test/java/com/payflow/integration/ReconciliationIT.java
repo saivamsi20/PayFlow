@@ -1,7 +1,10 @@
 package com.payflow.integration;
 
 import com.payflow.reconciliation.ReconciliationScheduler;
+import org.junit.jupiter.api.MethodOrderer;
+import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestMethodOrder;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 
@@ -13,13 +16,20 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * FR-6: a clean run finds nothing; an injected cached_balance mismatch is
  * flagged as BALANCE_MISMATCH with COMPLETED_WITH_ANOMALIES (K8).
+ *
+ * The clean run MUST execute before the injected-mismatch test: the IT
+ * classes share one PostgreSQL container (singleton container pattern),
+ * so a mismatch injected first would be re-detected by the later clean
+ * run and produce BALANCE_MISMATCH findings for it.
  */
+@TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 class ReconciliationIT extends IntegrationTestBase {
 
     @Autowired ReconciliationScheduler scheduler;
     @Autowired JdbcTemplate jdbc;
 
     @Test
+    @Order(1)
     void cleanRunCompletesWithZeroFindings() throws Exception {
         var execution = scheduler.launch();
         Long anomalies = jdbc.queryForObject(
@@ -29,6 +39,7 @@ class ReconciliationIT extends IntegrationTestBase {
     }
 
     @Test
+    @Order(2)
     void injectedMismatchIsFlaggedAsBalanceMismatch() throws Exception {
         var org = jdbc.queryForObject(
                 "INSERT INTO organizations (name) VALUES (?) RETURNING id",
