@@ -6,8 +6,8 @@ import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Checklist point 6: the PRD 7.6 catalog — 20 codes with their exact
- * HTTP statuses, plus INTERNAL_ERROR as the documented 500 fallback.
+ * PRD 7.6 error catalog plus an explicit HTTP 405 method-not-allowed code
+ * and INTERNAL_ERROR as the documented 500 fallback.
  */
 class ErrorCodeTest {
 
@@ -21,6 +21,7 @@ class ErrorCodeTest {
         assertStatus(ErrorCode.FORBIDDEN, 403);
         assertStatus(ErrorCode.CHAOS_DISABLED, 403);
         assertStatus(ErrorCode.NOT_FOUND, 404);
+        assertStatus(ErrorCode.METHOD_NOT_ALLOWED, 405);
         assertStatus(ErrorCode.INVALID_STATE_TRANSITION, 409);
         assertStatus(ErrorCode.IDEMPOTENCY_IN_PROGRESS, 409);
         assertStatus(ErrorCode.WALLET_BUSY, 409);
@@ -37,8 +38,8 @@ class ErrorCodeTest {
     }
 
     @Test
-    void catalogHasExactlyTheTwentyPrdCodesPlusInternalFallback() {
-        assertThat(ErrorCode.values()).hasSize(21);
+    void catalogHasThePrdCodesAndMethodHandlingPlusInternalFallback() {
+        assertThat(ErrorCode.values()).hasSize(22);
         // every code has a non-empty title
         for (ErrorCode code : ErrorCode.values()) {
             assertThat(code.title()).isNotBlank();

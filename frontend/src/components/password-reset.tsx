@@ -2,10 +2,8 @@
 
 /**
  * Password reset flow (FR-1.6) shared by /forgot-password and
- * /reset-password. Two secrets are required to set a new password:
- *   - the reset token (delivered by the email link — initialToken, or
- *     minted server-side after the OTP is verified from the email path),
- *   - the 6-digit OTP (valid 10 min, max 5 wrong attempts),
+ * /reset-password. The link token and 6-digit OTP are both required;
+ * the OTP is valid for 10 minutes with at most 5 attempts.
  * then the new password (min 12 chars). A successful reset signs out every
  * session of the user.
  */
@@ -15,7 +13,7 @@ import { Button, Input, Label } from "@/components/ui";
 import { requestPasswordReset, verifyResetOtp, resetPassword } from "@/lib/auth";
 import { isApiError } from "@/lib/problems";
 
-type Stage = "request" | "verify" | "set" | "done";
+type Stage = "request" | "sent" | "verify" | "set" | "done";
 
 export function PasswordResetFlow({ initialToken }: { initialToken: string | null }) {
   const [stage, setStage] = useState<Stage>(initialToken ? "verify" : "request");
@@ -42,7 +40,7 @@ export function PasswordResetFlow({ initialToken }: { initialToken: string | nul
     setError(null);
     try {
       await requestPasswordReset(email);
-      setStage("verify");
+      setStage("sent");
     } catch (err) {
       fail(err);
     } finally {
@@ -52,12 +50,16 @@ export function PasswordResetFlow({ initialToken }: { initialToken: string | nul
 
   async function submitOtp(e: React.FormEvent) {
     e.preventDefault();
+    if (!linkToken) {
+      setError({ msg: "Open the reset link from your email before entering the code" });
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
       const verified = await verifyResetOtp({
         otp,
-        ...(linkToken ? { resetToken: linkToken } : { email }),
+        resetToken: linkToken,
       });
       setToken(verified.resetToken);
       setStage("set");
@@ -134,9 +136,7 @@ export function PasswordResetFlow({ initialToken }: { initialToken: string | nul
             <>
               <h1 className="text-lg font-semibold text-ink mb-1">Check your inbox</h1>
               <p className="text-xs text-ink2 mb-5">
-                {linkToken
-                  ? "We emailed a 6-digit code to you. Enter it below to continue the reset."
-                  : `We emailed a 6-digit code to ${email}. Enter it below to continue the reset.`}
+                Enter the 6-digit code from the same email as this reset link.
               </p>
               <form onSubmit={submitOtp} className="space-y-4">
                 <div>
@@ -167,12 +167,32 @@ export function PasswordResetFlow({ initialToken }: { initialToken: string | nul
                     setStage("request");
                     setOtp("");
                     setError(null);
+                    setLinkToken(null);
+                    setToken(null);
                   }}
                 >
                   Start again
                 </button>
               </div>
             </>
+          )}
+
+          {stage === "sent" && (
+            <div>
+              <h1 className="text-lg font-semibold text-ink mb-1">Check your inbox</h1>
+              <p className="text-xs text-ink2 mb-5">
+                If an account matches that email, we sent a reset link and a 6-digit code.
+                Open the link first, then enter the code from the same message.
+              </p>
+              <Button
+                type="button"
+                variant="green"
+                className="w-full"
+                onClick={() => setStage("request")}
+              >
+                Send another reset email
+              </Button>
+            </div>
           )}
 
           {stage === "set" && (

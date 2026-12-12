@@ -22,9 +22,8 @@ import java.util.Optional;
  * Self-service password reset (FR-1.6), two secrets, both mailed:
  *   1. POST /v1/auth/forgot-password {email} → mail with a 6-digit OTP
  *      (10 min) and a reset link /reset-password?token=… (30 min).
- *   2. POST /v1/auth/verify-reset-otp {otp, email|reset_token} → checks the
- *      OTP and hands back the usable reset token (the email path rotates the
- *      stored token so a fresh 256-bit value is issued).
+ *   2. POST /v1/auth/verify-reset-otp {otp, reset_token} → checks both
+ *      secrets and marks the link token as eligible for reset.
  *   3. POST /v1/auth/reset-password {reset_token, new_password} → consumes
  *      the request atomically, rewrites the BCrypt hash and revokes every
  *      refresh token (all sessions die).
@@ -32,7 +31,7 @@ import java.util.Optional;
  * Tight-security properties:
  * - Link token: 256-bit SecureRandom, stored only as SHA-256; single-use.
  * - OTP: 6 SecureRandom digits, stored only as BCrypt(cost 12); 10-min TTL;
- *   max 5 wrong attempts lock the request (a new mail is then required).
+ *   max 5 verification attempts lock the request (a new mail is then required).
  * - No user enumeration: unknown emails burn a BCrypt verify and answer the
  *   same 202; throttled accounts skip the mail but also answer 202.
  * - A successful reset revokes ALL refresh tokens of the user.
@@ -103,21 +102,7 @@ public class PasswordResetService {
         mail.send(user.getEmail(), "PayFlow password reset", resetMailBody(otp, token));
     }
 
-    /** Step 2a: verify the OTP for the email path; issues a fresh reset token. */
-    public OtpVerified verifyOtpByEmail(String email, String otp) {
-        UserAccount user = users.findByEmailIgnoreCase(normalize(email))
-                .orElseThrow(this::invalidResetCode);
-        PasswordResetRequest row = requests
-                .findFirstByUserIdAndUsedFalseOrderByCreatedAtDesc(user.getId())
-                .orElseThrow(this::invalidResetCode);
-        verifyOtp(row, otp);
-        // Rotate: the email path never held the link token, mint one now.
-        String fresh = newLinkToken();
-        inNewTx(() -> requests.rotateTokenHash(row.getId(), AuthHeaders.sha256Hex(fresh)));
-        return new OtpVerified(fresh, remainingSeconds(row));
-    }
-
-    /** Step 2b: verify the OTP for the link path (token came from the mail link). */
+    /** Step 2: require the token from the email link as well as the OTP. */
     public OtpVerified verifyOtpByToken(String token, String otp) {
         PasswordResetRequest row = activeByToken(token);
         verifyOtp(row, otp);
@@ -162,34 +147,45 @@ public class PasswordResetService {
     }
 
     private void verifyOtp(PasswordResetRequest row, String otp) {
-        if (row.isUsed()) {
-            throw invalidResetCode();
-        }
-        if (row.getOtpExpiresAt().isBefore(Instant.now())) {
-            throw invalidResetCode();
-        }
-        if (row.getOtpAttempts() >= MAX_OTP_ATTEMPTS) {
-            throw new ApiProblemException(ErrorCode.RATE_LIMITED,
-                    "Too many incorrect reset codes; request a new reset email");
+        int claimed = inNewTx(() -> requests.claimOtpAttempt(
+                row.getId(), Instant.now(), MAX_OTP_ATTEMPTS));
+        if (claimed == 0) {
+            rejectUnavailableOrLockedCode(row.getId());
         }
         if (!encoder.matches(otp == null ? "" : otp, row.getOtpHash())) {
-            recordFailedAttempt(row.getId());
+            rejectFailedCode(row.getId());
         }
-        inNewTx(() -> requests.markOtpVerified(row.getId()));
+        int verified = inNewTx(() -> requests.markOtpVerified(row.getId(), Instant.now()));
+        if (verified == 0) {
+            throw invalidResetCode();
+        }
     }
 
-    /** Own committed transaction, so the failure that follows cannot roll it back. */
-    private void recordFailedAttempt(java.util.UUID id) {
-        inNewTx(() -> requests.bumpOtpAttempts(id));
+    private void rejectUnavailableOrLockedCode(java.util.UUID id) {
+        int attempts = requests.findById(id)
+                .map(PasswordResetRequest::getOtpAttempts)
+                .orElse(MAX_OTP_ATTEMPTS);
+        if (attempts >= MAX_OTP_ATTEMPTS) {
+            throw otpRateLimited();
+        }
+        throw invalidResetCode();
+    }
+
+    /** The attempt was atomically reserved before BCrypt, preventing parallel guesses. */
+    private void rejectFailedCode(java.util.UUID id) {
         int attempts = requests.findById(id)
                 .map(PasswordResetRequest::getOtpAttempts)
                 .orElse(MAX_OTP_ATTEMPTS);
         if (attempts >= MAX_OTP_ATTEMPTS) {
             inNewTx(() -> requests.lock(id, Instant.now()));
-            throw new ApiProblemException(ErrorCode.RATE_LIMITED,
-                    "Too many incorrect reset codes; request a new reset email");
+            throw otpRateLimited();
         }
         throw invalidResetCode();
+    }
+
+    private ApiProblemException otpRateLimited() {
+        return new ApiProblemException(ErrorCode.RATE_LIMITED,
+                "Too many incorrect reset codes; request a new reset email");
     }
 
     private int remainingSeconds(PasswordResetRequest row) {

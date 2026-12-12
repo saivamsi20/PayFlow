@@ -9,6 +9,7 @@ import org.springframework.http.HttpStatus;
 public enum ErrorCode {
 
     VALIDATION_FAILED(HttpStatus.BAD_REQUEST, "Malformed body or parameter"),
+    METHOD_NOT_ALLOWED(HttpStatus.METHOD_NOT_ALLOWED, "HTTP method is not supported"),
     IDEMPOTENCY_KEY_REQUIRED(HttpStatus.BAD_REQUEST, "Missing or malformed Idempotency-Key"),
     UNAUTHENTICATED(HttpStatus.UNAUTHORIZED, "Missing, invalid, expired, or revoked credential"),
     REFRESH_TOKEN_REUSED(HttpStatus.UNAUTHORIZED, "Reuse of a rotated refresh token"),

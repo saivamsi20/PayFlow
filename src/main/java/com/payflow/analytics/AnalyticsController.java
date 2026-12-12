@@ -23,8 +23,9 @@ import java.util.UUID;
 /**
  * Dashboard overview (FR-7.1 backend): counts by state, daily volume, split
  * distribution, wallet balances and the latest reconciliation run. Visible
- * to every role; DEVELOPER sees no wallet balances (PRD 3.2 matrix note) and
- * an empty split distribution.
+ * to user roles; DEVELOPER sees no wallet balances and an empty split
+ * distribution, while reconciliation findings are scoped to the caller's
+ * organization unless the caller is a platform administrator.
  */
 @RestController
 @RequestMapping("/v1/analytics")
@@ -37,14 +38,18 @@ public class AnalyticsController {
     }
 
     @GetMapping("/overview")
+    @PreAuthorize("hasAnyRole('MERCHANT_ADMIN','FINANCE_MANAGER','DEVELOPER','PLATFORM_ADMIN')")
     public Map<String, Object> overview(@RequestParam(defaultValue = "7d") String range) {
         if (!"7d".equals(range) && !"30d".equals(range)) {
             throw new ApiProblemException(ErrorCode.VALIDATION_FAILED, "range must be 7d or 30d");
         }
         UUID org = CurrentUser.organizationId();
-        boolean developer = SecurityContextHolder.getContext().getAuthentication()
-                instanceof com.payflow.security.UserAuthentication ua
+        var authentication = SecurityContextHolder.getContext().getAuthentication();
+        boolean developer = authentication instanceof com.payflow.security.UserAuthentication ua
                 && ua.role() == Role.DEVELOPER;
+        boolean platformAdmin = authentication
+                instanceof com.payflow.security.UserAuthentication adminAuth
+                && adminAuth.role() == Role.PLATFORM_ADMIN;
         LocalDate since = LocalDate.now(ZoneOffset.UTC).minusDays("30d".equals(range) ? 30 : 7);
 
         Map<String, Object> body = new LinkedHashMap<>();
@@ -55,7 +60,7 @@ public class AnalyticsController {
         if (!developer) {
             body.put("wallet_balances", walletBalances(org));
         }
-        body.put("latest_reconciliation", latestReconciliation());
+        body.put("latest_reconciliation", latestReconciliation(org, platformAdmin));
         return body;
     }
 
@@ -124,18 +129,27 @@ public class AnalyticsController {
                 }, org);
     }
 
-    private Map<String, Object> latestReconciliation() {
+    private Map<String, Object> latestReconciliation(UUID org, boolean platformAdmin) {
         List<Map<String, Object>> runs = jdbc.queryForList("""
                 SELECT je.job_execution_id, je.exit_code, je.end_time,
                        COALESCE(f.anomalies, 0) AS anomalies
                 FROM batch_job_execution je
-                LEFT JOIN (SELECT run_id, COUNT(*) AS anomalies
-                           FROM reconciliation_findings GROUP BY run_id) f
+                LEFT JOIN (SELECT rf.run_id, COUNT(*) AS anomalies
+                           FROM reconciliation_findings rf
+                           WHERE ? OR EXISTS (
+                               SELECT 1 FROM wallets w
+                               WHERE w.id = rf.wallet_id AND w.organization_id = ?
+                           ) OR EXISTS (
+                               SELECT 1 FROM ledger_entries le
+                               WHERE le.transaction_id = rf.transaction_id
+                                 AND le.organization_id = ?
+                           )
+                           GROUP BY rf.run_id) f
                            ON f.run_id = je.job_execution_id
                 WHERE je.job_instance_id IN (SELECT job_instance_id FROM batch_job_instance
                                              WHERE job_name = 'reconciliationJob')
                 ORDER BY je.start_time DESC LIMIT 1
-                """);
+                """, platformAdmin, org, org);
         if (runs.isEmpty()) {
             return null;
         }

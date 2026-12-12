@@ -16,8 +16,8 @@ import java.util.Base64;
 
 /**
  * AES-256-GCM encryption for webhook secrets at rest (FR-5.1). The key
- * comes from PAYFLOW_ENCRYPTION_KEY (Base64 32 bytes); a dev fallback is
- * derived deterministically so local runs work, with a loud log line.
+ * comes from PAYFLOW_ENCRYPTION_KEY (Base64 32 bytes); a deterministic
+ * fallback is allowed only in explicitly active dev/test profiles.
  */
 @Component
 public class SecretCrypto {
@@ -37,11 +37,11 @@ public class SecretCrypto {
                 throw new IllegalStateException("PAYFLOW_ENCRYPTION_KEY must decode to 32 bytes");
             }
         } else {
-            boolean dev = java.util.Arrays.asList(env.getActiveProfiles()).contains("dev")
-                    || java.util.Arrays.asList(env.getActiveProfiles()).isEmpty();
-            if (!dev) {
+            boolean localProfile = java.util.Arrays.stream(env.getActiveProfiles())
+                    .anyMatch(profile -> profile.equals("dev") || profile.equals("test"));
+            if (!localProfile) {
                 throw new IllegalStateException(
-                        "PAYFLOW_ENCRYPTION_KEY is required outside the dev profile");
+                        "PAYFLOW_ENCRYPTION_KEY is required outside dev/test profiles");
             }
             raw = devKey("payflow-dev-key");
         }

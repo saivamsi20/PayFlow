@@ -5,6 +5,7 @@ import com.payflow.common.error.ErrorCode;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.time.format.DateTimeParseException;
 import java.util.Base64;
 import java.util.UUID;
 
@@ -30,7 +31,8 @@ public final class PageCursor {
             String raw = new String(Base64.getUrlDecoder().decode(value), StandardCharsets.UTF_8);
             String[] parts = raw.split("\\|", 2);
             return new Cursor(Instant.parse(parts[0]), UUID.fromString(parts[1]));
-        } catch (IllegalArgumentException | ArrayIndexOutOfBoundsException e) {
+        } catch (IllegalArgumentException | ArrayIndexOutOfBoundsException
+                 | DateTimeParseException e) {
             throw new ApiProblemException(ErrorCode.VALIDATION_FAILED,
                     "cursor is not a valid page cursor");
         }

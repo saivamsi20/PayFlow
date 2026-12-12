@@ -42,6 +42,12 @@ public class PlatformBootstrap implements ApplicationRunner {
         if (users.existsByRole(Role.PLATFORM_ADMIN)) {
             return; // already seeded
         }
+        if (properties.adminEmail() == null || properties.adminEmail().isBlank()
+                || properties.adminPassword() == null || properties.adminPassword().isBlank()) {
+            throw new IllegalStateException(
+                    "PAYFLOW_BOOTSTRAP_ADMIN_EMAIL and PAYFLOW_BOOTSTRAP_ADMIN_PASSWORD "
+                            + "must be configured before seeding the platform administrator");
+        }
         Organization platform = new Organization(properties.platformOrgName(), null,
                 Organization.Kind.PLATFORM);
         organizations.save(platform);

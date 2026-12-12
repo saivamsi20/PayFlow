@@ -32,6 +32,7 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -59,11 +60,14 @@ import static org.mockito.Mockito.when;
  * Testcontainers suite in com.payflow.integration instead.
  */
 @SpringBootTest
+@ActiveProfiles("test")
 @EnabledIfEnvironmentVariable(named = "PAYFLOW_LOCAL_PG_URL", matches = ".+")
 @TestPropertySource(properties = {
         "spring.datasource.url=${PAYFLOW_LOCAL_PG_URL}",
         "spring.datasource.username=${PAYFLOW_LOCAL_PG_USER:payflow}",
         "spring.datasource.password=${PAYFLOW_LOCAL_PG_PASSWORD:payflow}",
+        "payflow.bootstrap.admin-email=admin@payflow.test",
+        "payflow.bootstrap.admin-password=bootstrap-admin-password",
         "spring.autoconfigure.exclude="
                 + "org.springframework.boot.autoconfigure.data.redis.RedisAutoConfiguration,"
                 + "org.springframework.boot.autoconfigure.data.redis.RedisRepositoriesAutoConfiguration,"

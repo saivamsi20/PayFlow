@@ -5,19 +5,20 @@ import com.payflow.common.error.ErrorCode;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.JwtException;
 import io.jsonwebtoken.Jwts;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Service;
 
 import java.security.KeyFactory;
-import java.security.PrivateKey;
-import java.security.PublicKey;
-import java.security.SecureRandom;
 import java.security.interfaces.RSAPrivateKey;
 import java.security.interfaces.RSAPublicKey;
 import java.security.spec.PKCS8EncodedKeySpec;
 import java.security.spec.X509EncodedKeySpec;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.Date;
 import java.util.Map;
@@ -32,6 +33,7 @@ import java.util.UUID;
 public class JwtService {
 
     public static final Duration ACCESS_TTL = Duration.ofMinutes(15);
+    private static final Logger log = LoggerFactory.getLogger(JwtService.class);
 
     private final String kid;
     private final RSAPrivateKey privateKey;
@@ -39,12 +41,25 @@ public class JwtService {
 
     public JwtService(@Value("${payflow.jwt.kid}") String kid,
                       @Value("${payflow.jwt.private-key}") String privateKeyPem,
-                      @Value("${payflow.jwt.public-key}") String publicKeyPem) {
+                      @Value("${payflow.jwt.public-key}") String publicKeyPem,
+                      Environment environment) {
         this.kid = kid;
-        if (privateKeyPem.isBlank() || publicKeyPem.isBlank()) {
+        boolean noKeys = privateKeyPem.isBlank() && publicKeyPem.isBlank();
+        boolean localProfile = Arrays.stream(environment.getActiveProfiles())
+                .anyMatch(profile -> profile.equals("dev") || profile.equals("test"));
+        if (noKeys && localProfile) {
+            log.warn("Generating an ephemeral JWT keypair for the explicit {} profile; tokens "
+                    + "will not survive restart", String.join(",", environment.getActiveProfiles()));
             var pair = Jwts.SIG.RS256.keyPair().build();
             this.privateKey = (RSAPrivateKey) pair.getPrivate();
             this.publicKey = (RSAPublicKey) pair.getPublic();
+        } else if (noKeys) {
+            throw new IllegalStateException(
+                    "PAYFLOW_JWT_PRIVATE_KEY and PAYFLOW_JWT_PUBLIC_KEY are required "
+                            + "outside dev/test profiles");
+        } else if (privateKeyPem.isBlank() || publicKeyPem.isBlank()) {
+            throw new IllegalStateException(
+                    "PAYFLOW_JWT_PRIVATE_KEY and PAYFLOW_JWT_PUBLIC_KEY must both be configured");
         } else {
             this.privateKey = loadPrivate(privateKeyPem);
             this.publicKey = loadPublic(publicKeyPem);

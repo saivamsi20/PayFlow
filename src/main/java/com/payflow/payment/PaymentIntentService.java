@@ -270,50 +270,29 @@ public class PaymentIntentService {
         Wallet available = walletFor(organizationId, Wallet.WalletType.AVAILABLE,
                 intent.getCurrency());
 
-        // One DEBIT per original credit leg, taken from the wallet that holds
-        // the money now (FR-3.7); merchant share leaves ESCROW if CAPTURED
-        // and AVAILABLE if SETTLED.
-        Map<UUID, Long> debits = new LinkedHashMap<>();
-        for (LedgerEntry leg : captureLegs) {
-            if (leg.getDirection() != LedgerEntry.Direction.CREDIT || leg.getWalletId() == null) {
-                continue;
-            }
-            UUID source;
-            if (escrow.getId().equals(leg.getWalletId())) {
-                source = intent.getState() == PaymentIntent.State.CAPTURED
-                        ? escrow.getId() : available.getId();
-            } else {
-                source = leg.getWalletId();
-            }
-            debits.merge(source, leg.getAmount(), Long::sum);
-        }
-
-        // Pre-flight: every reversal wallet must cover its share (FR-3.7/E11)
-        List<String> shortWallets = new ArrayList<>();
-        for (Map.Entry<UUID, Long> e : debits.entrySet()) {
-            Wallet w = wallets.findById(e.getKey())
-                    .orElseThrow(() -> new IllegalStateException("Reversal wallet missing"));
-            if (w.getCachedBalance() < e.getValue()) {
-                shortWallets.add(w.getId().toString());
-            }
-        }
-        if (!shortWallets.isEmpty()) {
-            throw new ApiProblemException(ErrorCode.INSUFFICIENT_BALANCE,
-                    "Refund blocked: reversal wallet balance below the reversal amount",
-                    Map.of("short_wallet_ids", shortWallets));
-        }
+        // Lock both possible merchant sources plus every original credit wallet.
+        // The current state (and therefore the source of the escrow share) is
+        // re-read only after these locks are held.
+        List<UUID> lockedWalletIds = new ArrayList<>(
+                List.of(escrow.getId(), available.getId()));
+        captureLegs.stream()
+                .filter(leg -> leg.getDirection() == LedgerEntry.Direction.CREDIT)
+                .map(LedgerEntry::getWalletId)
+                .filter(java.util.Objects::nonNull)
+                .forEach(lockedWalletIds::add);
 
         try (WalletLockManager.LockedWallets ignored =
-                     lockManager.lockAll(new ArrayList<>(debits.keySet()))) {
+                     lockManager.lockAll(lockedWalletIds)) {
             return retry.execute(() -> tx.execute(status -> {
                 PaymentIntent current = load(organizationId, intentId);
                 if (current.getState() != PaymentIntent.State.CAPTURED
                         && current.getState() != PaymentIntent.State.SETTLED) {
                     throw invalidState(current);
                 }
-                // E11 race guard: balances are re-checked inside the locks, so a
-                // concurrent withdrawal cannot turn the reversal into a CHECK
-                // violation (500); it answers 422 INSUFFICIENT_BALANCE.
+                List<LedgerEntry> currentCaptureLegs = ledgerEntries
+                        .findByTransactionId(current.getCaptureTransactionId());
+                Map<UUID, Long> debits = refundDebits(
+                        current, currentCaptureLegs, escrow, available);
                 List<String> stillShort = new ArrayList<>();
                 for (Map.Entry<UUID, Long> e : debits.entrySet()) {
                     Wallet w = wallets.findById(e.getKey())
@@ -349,6 +328,22 @@ public class PaymentIntentService {
                 return current;
             }));
         }
+    }
+
+    static Map<UUID, Long> refundDebits(PaymentIntent current,
+                                        List<LedgerEntry> captureLegs,
+                                        Wallet escrow, Wallet available) {
+        Map<UUID, Long> debits = new LinkedHashMap<>();
+        for (LedgerEntry leg : captureLegs) {
+            if (leg.getDirection() != LedgerEntry.Direction.CREDIT || leg.getWalletId() == null) {
+                continue;
+            }
+            UUID source = escrow.getId().equals(leg.getWalletId())
+                    && current.getState() == PaymentIntent.State.SETTLED
+                    ? available.getId() : leg.getWalletId();
+            debits.merge(source, leg.getAmount(), Long::sum);
+        }
+        return debits;
     }
 
     // ------------------------------------------------------------------ read

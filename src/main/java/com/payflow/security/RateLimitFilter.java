@@ -15,8 +15,9 @@ import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Bucket4j rate limiting (PRD 7.3). Buckets live in Redis, checked before
- * authentication and idempotency. General: 200 / 100 per s keyed by API
- * key id or user id. Mutating financial endpoints: 40 / 20 per s. Auth
+ * authentication and idempotency. General: 200 / 100 per s keyed by the
+ * direct network peer before credentials can be trusted. Mutating financial
+ * endpoints: 40 / 20 per s. Auth
  * endpoints: 10 per minute by client IP. Redis outage: mutating financial
  * endpoints fail closed (FR-4.10), reads fall back to per-instance
  * in-memory buckets with the same limits.
@@ -99,17 +100,11 @@ public class RateLimitFilter extends OncePerRequestFilter {
     }
 
     private static String clientIp(HttpServletRequest request) {
-        String xff = request.getHeader("X-Forwarded-For");
-        return xff != null ? xff.split(",")[0].trim() : request.getRemoteAddr();
+        return request.getRemoteAddr();
     }
 
-    /** Stable, privacy-safe keying without full JWT verification. */
+    /** Credentials are untrusted here; key every pre-auth bucket to the socket peer. */
     private static String principalKey(HttpServletRequest request) {
-        String auth = request.getHeader(AuthHeaders.AUTHORIZATION);
-        if (auth != null && auth.startsWith("Bearer ")) {
-            String token = auth.substring(7).trim();
-            return AuthHeaders.sha256Hex(token).substring(0, 32);
-        }
         return "ip:" + clientIp(request);
     }
 

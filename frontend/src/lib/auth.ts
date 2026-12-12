@@ -266,13 +266,11 @@ export async function requestPasswordReset(email: string): Promise<void> {
 /** Step 2: verify the 6-digit OTP; returns the usable reset token. */
 export async function verifyResetOtp(input: {
   otp: string;
-  email?: string;
-  resetToken?: string;
+  resetToken: string;
 }): Promise<{ resetToken: string; expiresIn: number }> {
   const res = await resetFetch("/v1/auth/verify-reset-otp", {
     otp: input.otp,
-    ...(input.email ? { email: input.email.trim().toLowerCase() } : {}),
-    ...(input.resetToken ? { reset_token: input.resetToken } : {}),
+    reset_token: input.resetToken,
   });
   const body = (await res.json()) as ResetOtpVerified;
   return { resetToken: body.reset_token, expiresIn: body.expires_in };

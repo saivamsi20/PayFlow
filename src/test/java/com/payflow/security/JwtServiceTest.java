@@ -4,6 +4,7 @@ import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.Jws;
 import io.jsonwebtoken.Jwts;
 import org.junit.jupiter.api.Test;
+import org.springframework.mock.env.MockEnvironment;
 
 import java.util.UUID;
 
@@ -13,7 +14,30 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /** FR-1.5: RS256 access token with sub/org/role claims; 15-minute TTL. */
 class JwtServiceTest {
 
-    private final JwtService jwtService = new JwtService("payflow-1", "", "");
+    private final JwtService jwtService = new JwtService(
+            "payflow-1", "", "", localEnvironment("test"));
+
+    @Test
+    void missingKeysAreRejectedWithoutAnExplicitLocalProfile() {
+        assertThatThrownBy(() -> new JwtService(
+                "payflow-1", "", "", new MockEnvironment()))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("required outside dev/test");
+    }
+
+    @Test
+    void partialKeyConfigurationIsRejected() {
+        assertThatThrownBy(() -> new JwtService(
+                "payflow-1", "configured-private-key", "", localEnvironment("dev")))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("must both be configured");
+    }
+
+    private static MockEnvironment localEnvironment(String profile) {
+        MockEnvironment environment = new MockEnvironment();
+        environment.setActiveProfiles(profile);
+        return environment;
+    }
 
     @Test
     void issueAndVerifyRoundTrip() {
