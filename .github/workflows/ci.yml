@@ -26,7 +26,21 @@ jobs:
           restore-keys: maven-
 
       - name: Unit tests (no containers required)
-        run: mvn -B test
+        run: |
+          set -o pipefail
+          mvn -B test | tee unit.log || {
+            echo "mvn test failed; emitting diagnostics as annotations"
+            {
+              grep -E "COMPILATION ERROR" unit.log | head -2
+              grep -E "\.java:\[[0-9]+,[0-9]+\]" unit.log | head -8
+              grep -E "<<< (ERROR|FAILURE)!" unit.log | head -8
+              grep -E "Tests run:" unit.log | tail -4
+              tail -n 3 unit.log
+            } | head -12 | while IFS= read -r line; do
+              echo "::error::${line:0:3600}"
+            done
+            exit 1
+          }
 
       # K9: JaCoCo gate (>= 85% on ledger, payment, idempotency, outbox)
       # plus the Testcontainers integration suite against real
@@ -59,3 +73,4 @@ jobs:
             target/failsafe-reports
             target/site/jacoco
             verify.log
+            unit.log
