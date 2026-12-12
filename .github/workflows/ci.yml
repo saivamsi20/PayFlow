@@ -31,8 +31,23 @@ jobs:
       # K9: JaCoCo gate (>= 85% on ledger, payment, idempotency, outbox)
       # plus the Testcontainers integration suite against real
       # PostgreSQL / Redis / Kafka (PRD 7.7: no mocks).
+      # On failure the key log lines are re-emitted as ::error:: annotations
+      # so they are readable from the checks page without downloading logs.
       - name: Integration tests and coverage gate
-        run: mvn -B verify
+        run: |
+          set -o pipefail
+          mvn -B verify | tee verify.log || {
+            echo "mvn verify failed; emitting diagnostics as annotations"
+            {
+              grep -E "Rule violated|Coverage checks" verify.log | tail -5
+              grep -E "<<< (ERROR|FAILURE)!" verify.log | tail -5
+              grep -E "Tests run:" verify.log | tail -4
+              tail -n 3 verify.log
+            } | head -10 | while IFS= read -r line; do
+              echo "::error::${line:0:3600}"
+            done
+            exit 1
+          }
 
       - name: Archive test reports
         if: always()
@@ -43,3 +58,4 @@ jobs:
             target/surefire-reports
             target/failsafe-reports
             target/site/jacoco
+            verify.log
