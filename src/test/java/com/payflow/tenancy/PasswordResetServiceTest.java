@@ -115,72 +115,73 @@ class PasswordResetServiceTest {
     @Test
     void wrongOtpIsRejectedAndCounted() {
         PasswordResetRequest row = liveRequest("123456");
-        when(users.findByEmailIgnoreCase(EMAIL)).thenReturn(Optional.of(admin));
-        when(requests.findFirstByUserIdAndUsedFalseOrderByCreatedAtDesc(admin.getId()))
-                .thenReturn(Optional.of(row));
+        when(requests.findByTokenHash(TOKEN_HASH)).thenReturn(Optional.of(row));
+        when(requests.claimOtpAttempt(eq(row.getId()), any(Instant.class),
+                eq(PasswordResetService.MAX_OTP_ATTEMPTS))).thenReturn(1);
         when(requests.findById(row.getId())).thenReturn(Optional.of(row));
 
-        assertThatThrownBy(() -> service.verifyOtpByEmail(EMAIL, "000000"))
+        assertThatThrownBy(() -> service.verifyOtpByToken(RAW_TOKEN, "000000"))
                 .isInstanceOf(ApiProblemException.class)
                 .hasMessageContaining("Invalid or expired reset code");
-        verify(requests).bumpOtpAttempts(row.getId());
+        verify(requests).claimOtpAttempt(eq(row.getId()), any(Instant.class),
+                eq(PasswordResetService.MAX_OTP_ATTEMPTS));
     }
 
     @Test
     void fifthWrongOtpLocksTheRequestWithRateLimited() {
         PasswordResetRequest row = liveRequest("123456");
-        when(users.findByEmailIgnoreCase(EMAIL)).thenReturn(Optional.of(admin));
-        when(requests.findFirstByUserIdAndUsedFalseOrderByCreatedAtDesc(admin.getId()))
-                .thenReturn(Optional.of(row));
+        when(requests.findByTokenHash(TOKEN_HASH)).thenReturn(Optional.of(row));
+        when(requests.claimOtpAttempt(eq(row.getId()), any(Instant.class),
+                eq(PasswordResetService.MAX_OTP_ATTEMPTS))).thenReturn(1);
         when(requests.findById(row.getId())).thenAnswer(inv -> {
             row.setOtpAttemptsForTest(PasswordResetService.MAX_OTP_ATTEMPTS); // committed bump
             return Optional.of(row);
         });
 
-        assertThatThrownBy(() -> service.verifyOtpByEmail(EMAIL, "999999"))
+        assertThatThrownBy(() -> service.verifyOtpByToken(RAW_TOKEN, "999999"))
                 .isInstanceOf(ApiProblemException.class)
                 .hasMessageContaining("Too many incorrect reset codes");
         verify(requests).lock(eq(row.getId()), any(Instant.class));
     }
 
     @Test
-    void correctOtpByEmailRotatesAndReturnsFreshToken() {
-        PasswordResetRequest row = liveRequest("418932");
-        when(users.findByEmailIgnoreCase(EMAIL)).thenReturn(Optional.of(admin));
-        when(requests.findFirstByUserIdAndUsedFalseOrderByCreatedAtDesc(admin.getId()))
-                .thenReturn(Optional.of(row));
-
-        PasswordResetService.OtpVerified verified = service.verifyOtpByEmail(EMAIL, "418932");
-
-        assertThat(verified.resetToken()).isNotBlank();
-        assertThat(verified.expiresIn()).isPositive();
-        verify(requests).markOtpVerified(row.getId());
-        verify(requests).rotateTokenHash(eq(row.getId()), any(String.class));
-    }
-
-    @Test
     void correctOtpByTokenReturnsTheSameToken() {
         PasswordResetRequest row = liveRequest("651204");
         when(requests.findByTokenHash(TOKEN_HASH)).thenReturn(Optional.of(row));
+        when(requests.claimOtpAttempt(eq(row.getId()), any(Instant.class),
+                eq(PasswordResetService.MAX_OTP_ATTEMPTS))).thenReturn(1);
+        when(requests.markOtpVerified(eq(row.getId()), any(Instant.class))).thenReturn(1);
 
         PasswordResetService.OtpVerified verified = service.verifyOtpByToken(RAW_TOKEN, "651204");
 
         assertThat(verified.resetToken()).isEqualTo(RAW_TOKEN);
-        verify(requests).markOtpVerified(row.getId());
-        verify(requests, never()).rotateTokenHash(any(), any());
+        verify(requests).markOtpVerified(eq(row.getId()), any(Instant.class));
     }
 
     @Test
     void expiredOtpIsRejected() {
         PasswordResetRequest row = liveRequest("418932");
         row.setOtpExpiresAtForTest(Instant.now().minus(Duration.ofSeconds(1)));
-        when(users.findByEmailIgnoreCase(EMAIL)).thenReturn(Optional.of(admin));
-        when(requests.findFirstByUserIdAndUsedFalseOrderByCreatedAtDesc(admin.getId()))
-                .thenReturn(Optional.of(row));
+        when(requests.findByTokenHash(TOKEN_HASH)).thenReturn(Optional.of(row));
+        when(requests.findById(row.getId())).thenReturn(Optional.of(row));
 
-        assertThatThrownBy(() -> service.verifyOtpByEmail(EMAIL, "418932"))
+        assertThatThrownBy(() -> service.verifyOtpByToken(RAW_TOKEN, "418932"))
                 .isInstanceOf(ApiProblemException.class)
                 .hasMessageContaining("Invalid or expired reset code");
+    }
+
+    @Test
+    void otpAttemptLimitIsEnforcedByAtomicAttemptReservation() {
+        PasswordResetRequest row = liveRequest("418932");
+        row.setOtpAttemptsForTest(PasswordResetService.MAX_OTP_ATTEMPTS);
+        when(requests.findByTokenHash(TOKEN_HASH)).thenReturn(Optional.of(row));
+        when(requests.claimOtpAttempt(eq(row.getId()), any(Instant.class),
+                eq(PasswordResetService.MAX_OTP_ATTEMPTS))).thenReturn(0);
+        when(requests.findById(row.getId())).thenReturn(Optional.of(row));
+
+        assertThatThrownBy(() -> service.verifyOtpByToken(RAW_TOKEN, "418932"))
+                .isInstanceOf(ApiProblemException.class)
+                .hasMessageContaining("Too many incorrect reset codes");
     }
 
     @Test

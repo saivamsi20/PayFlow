@@ -61,6 +61,28 @@ class ErrorContractHttpIT extends IntegrationTestBase {
     }
 
     @Test
+    void analyticsRejectsApiKeysAndAllowsUserJwt() {
+        var organizationId = onboarding.onboard("Acme Analytics", "acme-analytics@example.com",
+                "merchant-password-12", null).organizationId();
+        var publishableKey = apiKeys.create(organizationId,
+                com.payflow.tenancy.ApiKey.Type.PUBLISHABLE).fullKey();
+
+        HttpHeaders keyHeaders = new HttpHeaders();
+        keyHeaders.setBearerAuth(publishableKey);
+        ResponseEntity<String> keyResponse = rest.exchange("/v1/analytics/overview",
+                HttpMethod.GET, new HttpEntity<>(keyHeaders), String.class);
+        assertProblem(keyResponse, 403, "FORBIDDEN");
+
+        var user = users.findByEmailIgnoreCase("acme-analytics@example.com").orElseThrow();
+        HttpHeaders userHeaders = new HttpHeaders();
+        userHeaders.setBearerAuth(jwt.issue(user.getId(), organizationId, "MERCHANT_ADMIN"));
+        ResponseEntity<String> userResponse = rest.exchange("/v1/analytics/overview",
+                HttpMethod.GET, new HttpEntity<>(userHeaders), String.class);
+        assertThat(userResponse.getStatusCode().value()).isEqualTo(200);
+        assertThat(userResponse.getBody()).contains("\"latest_reconciliation\"");
+    }
+
+    @Test
     void malformedJsonBodyIs400ProblemJson() {
         var created = onboarding.onboard("Acme BadJson", "acme-badjson@example.com",
                 "merchant-password-12", null);

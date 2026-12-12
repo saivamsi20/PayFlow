@@ -13,8 +13,6 @@ public interface PasswordResetRequestRepository extends JpaRepository<PasswordRe
 
     Optional<PasswordResetRequest> findByTokenHash(String tokenHash);
 
-    Optional<PasswordResetRequest> findFirstByUserIdAndUsedFalseOrderByCreatedAtDesc(UUID userId);
-
     /** Per-account throttle: how many requests this user spawned inside the window. */
     long countByUserIdAndCreatedAtAfter(UUID userId, Instant since);
 
@@ -25,21 +23,16 @@ public interface PasswordResetRequestRepository extends JpaRepository<PasswordRe
     void supersedeActive(@Param("userId") UUID userId, @Param("now") Instant now);
 
     @Modifying(flushAutomatically = true)
-    @Query("UPDATE PasswordResetRequest r SET r.otpAttempts = r.otpAttempts + 1 WHERE r.id = :id")
-    int bumpOtpAttempts(@Param("id") UUID id);
+    @Query("UPDATE PasswordResetRequest r SET r.otpAttempts = r.otpAttempts + 1 "
+            + "WHERE r.id = :id AND r.used = false AND r.otpExpiresAt > :now "
+            + "AND r.otpAttempts < :maxAttempts")
+    int claimOtpAttempt(@Param("id") UUID id, @Param("now") Instant now,
+                        @Param("maxAttempts") int maxAttempts);
 
     @Modifying(flushAutomatically = true)
-    @Query("UPDATE PasswordResetRequest r SET r.otpVerified = true WHERE r.id = :id")
-    void markOtpVerified(@Param("id") UUID id);
-
-    /**
-     * Email-path rotation: after a correct OTP a fresh 256-bit token is
-     * minted and its hash replaces the link token's hash, so the client can
-     * be handed a usable reset token without ever storing plaintext.
-     */
-    @Modifying(flushAutomatically = true)
-    @Query("UPDATE PasswordResetRequest r SET r.tokenHash = :tokenHash WHERE r.id = :id")
-    void rotateTokenHash(@Param("id") UUID id, @Param("tokenHash") String tokenHash);
+    @Query("UPDATE PasswordResetRequest r SET r.otpVerified = true "
+            + "WHERE r.id = :id AND r.used = false AND r.otpExpiresAt > :now")
+    int markOtpVerified(@Param("id") UUID id, @Param("now") Instant now);
 
     /** Locks the request after too many wrong codes: even the right code stops working. */
     @Modifying(flushAutomatically = true)
@@ -53,7 +46,8 @@ public interface PasswordResetRequestRepository extends JpaRepository<PasswordRe
      */
     @Modifying(flushAutomatically = true)
     @Query("UPDATE PasswordResetRequest r SET r.used = true, r.usedAt = :now "
-            + "WHERE r.id = :id AND r.used = false")
+            + "WHERE r.id = :id AND r.used = false AND r.otpVerified = true "
+            + "AND r.expiresAt > :now")
     int claimForReset(@Param("id") UUID id, @Param("now") Instant now);
 
     void deleteByExpiresAtBefore(Instant cutoff);

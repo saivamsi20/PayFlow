@@ -31,6 +31,11 @@ mvn package -DskipTests && docker compose up -d --build
 
 The app starts on `:8080`. `GET /actuator/health` reports PostgreSQL, Redis,
 Kafka and `outbox_relay`. Prometheus metrics on `/actuator/prometheus`.
+Before starting a fresh database, set `PAYFLOW_BOOTSTRAP_ADMIN_EMAIL` and
+`PAYFLOW_BOOTSTRAP_ADMIN_PASSWORD`; also configure both RS256 JWT keys and a
+Base64-encoded 32-byte `PAYFLOW_ENCRYPTION_KEY`. Missing profiles are treated
+as non-development. Ephemeral JWT keys and the deterministic webhook key are
+available only when `SPRING_PROFILES_ACTIVE=dev` or `test` is explicitly set.
 
 ## Money-path walkthrough (matches PRD Stories 1-6)
 
@@ -66,15 +71,14 @@ an endpoint to FAIL_500 — retries then run on the divided schedule
    (no user enumeration).
 2. The mail carries TWO secrets: a 6-digit OTP (10 min) and a reset link
    `/reset-password?token=…` (30 min). With `payflow.mail.mode=log` (default)
-   the full mail prints to the backend log under logger `payflow.mail.DEV`;
-   set `PAYFLOW_MAIL_MODE=smtp` for real delivery.
-3. `/reset-password?token=…` (or `/forgot-password` email path): enter the
-   OTP → `verify-reset-otp` returns the single-use reset token (email path
-   rotates it, so the plaintext token is never stored).
+   delivery is skipped without logging the recipient or message; set
+   `PAYFLOW_MAIL_MODE=smtp` for real delivery.
+3. Open `/reset-password?token=…` from the email and enter the OTP from that
+   same message. `verify-reset-otp` requires the link token and code together.
 4. Set the new password (min 12 chars) → `reset-password` claims the request
    atomically, rewrites the BCrypt hash and **revokes every refresh token** —
    all sessions are signed out.
-5. Guards: 5 wrong OTP attempts lock the request; max 3 reset mails per
+5. Guards: 5 OTP verification attempts lock the request; max 3 reset mails per
    user per hour; both secrets required; token stored only as SHA-256.
 
 ## Layout
@@ -111,12 +115,12 @@ com.payflow
 
 | Variable | Purpose |
 |---|---|
-| `PAYFLOW_BOOTSTRAP_ADMIN_EMAIL` / `_PASSWORD` | platform seeding (FR-1.2; default `admin@payflow.test` / `bootstrap-admin-password`) |
-| `PAYFLOW_MAIL_MODE` | `log` (default; reset mails to log) or `smtp` |
+| `PAYFLOW_BOOTSTRAP_ADMIN_EMAIL` / `_PASSWORD` | required to seed the platform administrator in a fresh database; there are no default credentials |
+| `PAYFLOW_MAIL_MODE` | `log` (default; does not deliver or log message contents) or `smtp` |
 | `PAYFLOW_SMTP_HOST` / `_PORT` / `_USERNAME` / `_PASSWORD` | SMTP credentials when mode=smtp |
 | `PAYFLOW_FRONTEND_URL` | base URL used in reset links |
-| `PAYFLOW_JWT_PRIVATE_KEY` / `PAYFLOW_JWT_PUBLIC_KEY` | RS256 signing keys (PEM); empty = ephemeral dev keys |
-| `PAYFLOW_ENCRYPTION_KEY` | Base64 32-byte AES-256-GCM key for webhook secrets |
+| `PAYFLOW_JWT_PRIVATE_KEY` / `PAYFLOW_JWT_PUBLIC_KEY` | RS256 signing keys (PEM); required outside explicit `dev`/`test` profiles |
+| `PAYFLOW_ENCRYPTION_KEY` | Base64 32-byte AES-256-GCM key for webhook secrets; required outside explicit `dev`/`test` profiles |
 | `PAYFLOW_DB_URL` / `PAYFLOW_DB_USER` / `PAYFLOW_DB_PASSWORD` | PostgreSQL connection |
 | `PAYFLOW_REDIS_HOST` / `PAYFLOW_REDIS_PORT` | Redis connection |
 | `PAYFLOW_KAFKA_BOOTSTRAP` | Kafka brokers |

@@ -22,18 +22,19 @@ cp .env.example .env.local
 bun run dev              # http://localhost:3000
 ```
 
-## Demo accounts
+For a fresh backend database, configure bootstrap administrator credentials,
+RS256 JWT keys and the webhook encryption key before `docker compose up`.
+Development-only fallback keys are available only with an explicitly active
+`dev` or `test` profile.
 
-Seeded by the backend (`PlatformBootstrap` + org onboarding):
+## Initial sign-in
 
-| Email | Role | Password |
-| --- | --- | --- |
-| `admin@payflow.test` | PLATFORM_ADMIN | `bootstrap-admin-password` |
-| `owner@acme.retail` | MERCHANT_ADMIN | `AcmeRetail#2026` |
-| `finance@acme.retail` | FINANCE_MANAGER | `AcmeRetail#2026` |
-| `dev@acme.retail` | DEVELOPER | `AcmeRetail#2026` |
-
-The login screen has one-click fill buttons for all four.
+The backend does not ship demo accounts or default credentials. On a fresh
+database, configure `PAYFLOW_BOOTSTRAP_ADMIN_EMAIL` and
+`PAYFLOW_BOOTSTRAP_ADMIN_PASSWORD` before starting the API, then sign in with
+the credentials you configured. JWT signing keys and the webhook encryption
+key must also be configured unless the API is explicitly running with the
+`dev` or `test` profile.
 
 ## Environment variables
 

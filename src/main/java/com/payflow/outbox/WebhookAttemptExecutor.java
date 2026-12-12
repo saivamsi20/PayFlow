@@ -6,18 +6,27 @@ import io.micrometer.core.instrument.MeterRegistry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.stereotype.Component;
+import okhttp3.Dns;
+import okhttp3.MediaType;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.RequestBody;
+import okhttp3.Response;
 
+import java.io.IOException;
+import java.io.InterruptedIOException;
+import java.net.InetAddress;
+import java.net.Proxy;
 import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
+import java.net.UnknownHostException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Component;
 
 /**
  * Executes a single webhook delivery attempt (FR-5.5): HTTP POST outside
@@ -42,7 +51,7 @@ public class WebhookAttemptExecutor {
     private final WebhookDeliveryLogRepository logs;
     private final WebhookRetryPolicy policy;
     private final ChaosGuard chaosGuard;
-    private final HttpClient client;
+    private final OkHttpClient client;
     private final MeterRegistry meters;
     private final Duration attemptTimeout;
 
@@ -60,9 +69,11 @@ public class WebhookAttemptExecutor {
         this.chaosGuard = chaosGuard;
         this.meters = meters;
         this.attemptTimeout = Duration.ofMillis(timeoutMs);   // FR-5.5: 5 s request timeout
-        this.client = HttpClient.newBuilder()
+        this.client = new OkHttpClient.Builder()
                 .connectTimeout(Duration.ofSeconds(3))
-                .followRedirects(HttpClient.Redirect.NEVER)
+                .followRedirects(false)
+                .followSslRedirects(false)
+                .proxy(Proxy.NO_PROXY)
                 .build();
     }
 
@@ -93,36 +104,49 @@ public class WebhookAttemptExecutor {
             success = false;
         } else {
             try {
-                ssrfGuard.requirePublic(endpoint.getUrl());
+                URI target = URI.create(endpoint.getUrl());
+                String host = target.getHost();
+                if (host != null && host.startsWith("[") && host.endsWith("]")) {
+                    host = host.substring(1, host.length() - 1);
+                }
+                List<InetAddress> approvedAddresses = ssrfGuard.resolvePublic(endpoint.getUrl());
                 String secret = crypto.decrypt(endpoint.getSecretEncrypted());
                 String header = signature.sign(secret, body);
                 sentHeaders.put(WebhookSignature.HEADER, header);
                 String correlationId = MDC.get("correlationId") == null
                         ? "" : MDC.get("correlationId");
                 sentHeaders.put("X-Correlation-ID", correlationId);
-                HttpRequest request = HttpRequest.newBuilder(URI.create(endpoint.getUrl()))
-                        .timeout(attemptTimeout)
+                OkHttpClient pinnedClient = client.newBuilder()
+                        .callTimeout(attemptTimeout)
+                        .dns(pinnedDns(host, approvedAddresses))
+                        .build();
+                Request request = new Request.Builder()
+                        .url(endpoint.getUrl())
                         .header("Content-Type", "application/json")
                         .header(WebhookSignature.HEADER, header)
                         .header("X-Correlation-ID", correlationId)
-                        .POST(HttpRequest.BodyPublishers.ofByteArray(body))
+                        .post(RequestBody.create(body, MediaType.get("application/json")))
                         .build();
-                HttpResponse<Void> response = client.send(request, HttpResponse.BodyHandlers.discarding());
-                httpStatus = response.statusCode();
-                if (response.statusCode() >= 200 && response.statusCode() < 300) {
-                    success = true;
-                } else if (response.statusCode() >= 300 && response.statusCode() < 400) {
-                    error = "REDIRECT";
-                    success = false;
-                } else if (response.statusCode() >= 500) {
-                    error = "HTTP_5XX";
-                    success = false;
-                } else {
-                    error = "HTTP_4XX";
-                    success = false;
+                try (Response response = pinnedClient.newCall(request).execute()) {
+                    httpStatus = response.code();
+                    if (response.code() >= 200 && response.code() < 300) {
+                        success = true;
+                    } else if (response.code() >= 300 && response.code() < 400) {
+                        error = "REDIRECT";
+                        success = false;
+                    } else if (response.code() >= 500) {
+                        error = "HTTP_5XX";
+                        success = false;
+                    } else {
+                        error = "HTTP_4XX";
+                        success = false;
+                    }
                 }
-            } catch (java.net.http.HttpTimeoutException e) {
+            } catch (InterruptedIOException e) {
                 error = "TIMEOUT";
+                success = false;
+            } catch (IOException e) {
+                error = "CONNECTION_ERROR";
                 success = false;
             } catch (IllegalStateException e) {
                 error = "CONNECTION_ERROR";
@@ -131,6 +155,7 @@ public class WebhookAttemptExecutor {
                 error = "CONNECTION_ERROR";
                 success = false;
             }
+
         }
         int durationMs = (int) Math.max(0, (System.nanoTime() - start) / 1_000_000);
 
@@ -154,5 +179,14 @@ public class WebhookAttemptExecutor {
                     eventId, endpointId, error);
         }
         return new AttemptResult(success, httpStatus, error, durationMs);
+    }
+
+    static Dns pinnedDns(String hostname, List<InetAddress> addresses) {
+        return requestedHost -> {
+            if (hostname == null || !hostname.equalsIgnoreCase(requestedHost)) {
+                throw new UnknownHostException("Unapproved webhook host: " + requestedHost);
+            }
+            return addresses;
+        };
     }
 }

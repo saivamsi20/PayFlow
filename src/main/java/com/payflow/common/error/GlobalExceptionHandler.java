@@ -9,12 +9,16 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 import jakarta.servlet.http.HttpServletRequest;
 import java.net.URI;
+import java.time.format.DateTimeParseException;
 import java.util.List;
 import java.util.Map;
 
@@ -69,6 +73,21 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ProblemDetail> noResource(NoResourceFoundException ex,
                                                     HttpServletRequest req) {
         return apiProblem(ApiProblemException.notFound(), req);
+    }
+
+    @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
+    public ResponseEntity<ProblemDetail> methodNotAllowed(
+            HttpRequestMethodNotSupportedException ex, HttpServletRequest req) {
+        return apiProblem(new ApiProblemException(ErrorCode.METHOD_NOT_ALLOWED,
+                "HTTP method is not supported for this resource"), req);
+    }
+
+    @ExceptionHandler({MissingServletRequestParameterException.class,
+            MethodArgumentTypeMismatchException.class, DateTimeParseException.class})
+    public ResponseEntity<ProblemDetail> invalidParameter(Exception ex,
+                                                           HttpServletRequest req) {
+        return apiProblem(new ApiProblemException(ErrorCode.VALIDATION_FAILED,
+                "A required request parameter is missing or invalid"), req);
     }
 
     /** Never invent a code outside the catalog (HLD 4.7); the cause stays in the log. */

@@ -58,10 +58,10 @@ payflow:
     enabled: ${PAYFLOW_CHAOS_ENABLED:false}   # false in production (FR-7.8)
   bootstrap:
     platform-org-name: PayFlow Platform
-    admin-email: ${PAYFLOW_BOOTSTRAP_ADMIN_EMAIL:admin@payflow.test}
-    admin-password: ${PAYFLOW_BOOTSTRAP_ADMIN_PASSWORD:bootstrap-admin-password}
+    admin-email: ${PAYFLOW_BOOTSTRAP_ADMIN_EMAIL:}
+    admin-password: ${PAYFLOW_BOOTSTRAP_ADMIN_PASSWORD:}
   mail:
-    mode: ${PAYFLOW_MAIL_MODE:log}          # log = print mails to the log (local/CI), smtp = real SMTP
+    mode: ${PAYFLOW_MAIL_MODE:log}          # log = skip delivery without logging contents; smtp = real SMTP
     from: ${PAYFLOW_MAIL_FROM:no-reply@payflow.test}
     frontend-base-url: ${PAYFLOW_FRONTEND_URL:http://localhost:3000}
     smtp-host: ${PAYFLOW_SMTP_HOST:}

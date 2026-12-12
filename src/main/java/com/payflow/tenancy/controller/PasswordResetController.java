@@ -12,7 +12,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 /**
  * Self-service password reset (FR-1.6): forgot-password mails an OTP and a
- * reset link; verify-reset-otp checks the code and returns the reset token;
+ * reset link; verify-reset-otp checks the code against that link token;
  * reset-password consumes both and rotates the password. All three are
  * permitAll + auth-bucket rate limited (SecurityConfig / RateLimitFilter).
  * Responses never reveal whether the email exists.
@@ -30,7 +30,7 @@ public class PasswordResetController {
     public record ForgotPasswordRequest(@NotBlank @Email String email) {
     }
 
-    public record VerifyResetOtpRequest(@NotBlank String otp, String email, String resetToken) {
+    public record VerifyResetOtpRequest(@NotBlank String otp, @NotBlank String resetToken) {
     }
 
     public record ResetPasswordRequest(@NotBlank String resetToken, @NotBlank String newPassword) {
@@ -51,16 +51,8 @@ public class PasswordResetController {
 
     @PostMapping("/verify-reset-otp")
     public OtpVerified verifyOtp(@Valid @RequestBody VerifyResetOtpRequest req) {
-        boolean hasEmail = req.email() != null && !req.email().isBlank();
-        boolean hasToken = req.resetToken() != null && !req.resetToken().isBlank();
-        if (hasEmail == hasToken) {
-            throw new com.payflow.common.error.ApiProblemException(
-                    com.payflow.common.error.ErrorCode.VALIDATION_FAILED,
-                    "Provide exactly one of email or reset_token");
-        }
-        PasswordResetService.OtpVerified verified = hasEmail
-                ? resetService.verifyOtpByEmail(req.email(), req.otp())
-                : resetService.verifyOtpByToken(req.resetToken(), req.otp());
+        PasswordResetService.OtpVerified verified =
+                resetService.verifyOtpByToken(req.resetToken(), req.otp());
         return new OtpVerified(verified.resetToken(), verified.expiresIn());
     }
 
